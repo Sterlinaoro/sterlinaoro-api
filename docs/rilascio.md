@@ -1,0 +1,138 @@
+# Rilascio del servizio (SiteGround)
+
+Guida per `api-prova.sterlinaoro.it` (prova) e `api.sterlinaoro.it` (produzione). **Non contiene valori segreti**: i
+valori stanno nel file `.env` sul server e nella copia in 1Password.
+
+Il rilascio in produzione richiede l'ok esplicito di Enzo.
+
+## 1. Struttura sul server
+
+- Codice in `~/www/<sito>/app/` (clone da GitHub), con `<sito>` = `api-prova.sterlinaoro.it` o `api.sterlinaoro.it`.
+- `public_html` deve puntare a `app/public`: collegamento simbolico
+  `~/www/<sito>/public_html -> app/public` (da creare dopo aver rimosso la cartella `public_html` vuota creata da
+  SiteGround). Se SiteGround non accetta il collegamento, alternativa da guida Laravel per l'hosting condiviso:
+  `public_html/index.php` che carica `../app/vendor/autoload.php` e `../app/bootstrap/app.php`, con il `.htaccess`
+  di Laravel copiato in `public_html`.
+- **Chiave di deploy GitHub, sola lettura**: generare sul server una chiave (`ssh-keygen -t ed25519`), registrare la
+  parte pubblica come *Deploy key* del repository **senza** permesso di scrittura, poi clonare con l'URL SSH.
+- `.env` in `app/.env` con permessi `600` (`chmod 600 app/.env`); copia del file in **1Password**. Mai nel repository né in
+  note o chat.
+- `composer.phar` recente in `~/bin/composer.phar` (il composer di sistema 2.4.3 dà avvisi di deprecazione con PHP 8.4),
+  con verifica del checksum:
+
+  ```
+  mkdir -p ~/bin && cd ~/bin
+  EXPECTED="$(curl -sS https://composer.github.io/installer.sig)"
+  /usr/local/bin/php84 -r "copy('https://getcomposer.org/installer', 'composer-setup.php');"
+  /usr/local/bin/php84 -r "exit(hash_file('sha384', 'composer-setup.php') === '$EXPECTED' ? 0 : 1);" \
+    && /usr/local/bin/php84 composer-setup.php --filename=composer.phar \
+    || echo "CHECKSUM NON VALIDO"
+  rm -f composer-setup.php
+  /usr/local/bin/php84 ~/bin/composer.phar --version
+  ```
+
+  Si esegue sempre come `/usr/local/bin/php84 ~/bin/composer.phar ...`. Aggiornamento: `... composer.phar self-update`.
+- Directory scrivibili: `app/storage` e `app/bootstrap/cache`.
+- Primo avvio: `cd ~/www/<sito>/app && /usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`,
+  creare `.env`, `php84 artisan key:generate`, `php84 artisan migrate --force`.
+
+## 2. Chiavi del file `.env`
+
+Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
+
+| Chiave | Valore / nota |
+|---|---|
+| `APP_NAME` | `"SterlinaOro API"` |
+| `APP_ENV` | `production` |
+| `APP_DEBUG` | `false` |
+| `APP_KEY` | generata **sul server** con `/usr/local/bin/php84 artisan key:generate`; non riusare quella locale |
+| `APP_URL` | `https://api-prova.sterlinaoro.it` (prova) / `https://api.sterlinaoro.it` (produzione) |
+| `APP_TIMEZONE` | `UTC`. **Non cambiare**: i timestamp dei prezzi assumono UTC |
+| `LOG_CHANNEL` | `stack`. **Non passare a `single`/`daily`**: la mascheratura delle email è agganciata al canale `stack` |
+| `LOG_STACK` | `single` (canale interno dello stack) |
+| `LOG_LEVEL` | `warning` (o `info`); non `debug` |
+| `DB_CONNECTION` | `mysql` |
+| `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | MySQL del sito (creato in Site Tools) |
+| `CACHE_STORE` | `database`. Nota: il token di accesso Zoho è salvato qui **in chiaro** per al massimo 55 minuti |
+| `SESSION_DRIVER`, `QUEUE_CONNECTION` | `database` (come da `.env.example`) |
+| `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log` |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_SCHEME` | SMTP SiteGround della casella `app@sterlinaoro.it` (host e porta da Site Tools; es. porta 465 con `MAIL_SCHEME=smtps`) |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | credenziali di `app@sterlinaoro.it` |
+| `MAIL_TIMEOUT` | `10` (secondi). Verificare che `config/mail.php` legga la chiave `timeout` del mailer smtp; se non la legge, aggiungerla |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `app@sterlinaoro.it`, `"SterlinaOro"` |
+| `STO_WP_BASE_URL` | prova: `https://www.staging27.sterlinaoro.it` (richiede il certificato di staging, F0.10); produzione: `https://www.sterlinaoro.it` |
+| `STO_WP_CATALOG_KEY` | stesso valore della costante `STO_APP_CATALOG_KEY` nel `wp-config.php` del WordPress di destinazione |
+| `STO_ZOHO_CLIENT_ID`, `STO_ZOHO_CLIENT_SECRET`, `STO_ZOHO_REFRESH_TOKEN` | client API Zoho (account condiviso di Alessio); da 1Password |
+| `STO_ZOHO_ACCOUNTS_URL`, `STO_ZOHO_API_DOMAIN` | vuoti = `https://accounts.zoho.eu` e `https://www.zohoapis.eu` |
+| `STO_EXPO_ACCESS_TOKEN` | token di accesso Expo per le push |
+| `STO_QUOTE_NOTIFY_TO` | destinatario dell'email interna; vuoto = `servizioclienti@sterlinaoro.it` |
+| `STO_LEAD_SOURCE` | vuoto = `App` |
+
+Dopo ogni modifica al `.env`: `php84 artisan config:cache` (lo fa anche `deploy.sh`).
+
+## 3. Cron (scheduler)
+
+In Site Tools > Devs > Cron Jobs, ogni minuto:
+
+```
+* * * * * /usr/local/bin/php84 /home/customer/www/<sito>/app/artisan schedule:run
+```
+
+Se SiteGround non consente l'intervallo di 1 minuto, ogni 2 minuti (`*/2 * * * *`): `prices:import` è già pianificato ogni
+2 minuti.
+
+## 4. Controlli al primo rilascio
+
+- [ ] **HSTS**: `curl -sI -A "okhttp/4.12.0" https://<sito>/v1/health` contiene `Strict-Transport-Security`. Se manca,
+  configurare `trustProxies` in `bootstrap/app.php` per il proxy di SiteGround.
+- [ ] **WAF/captcha**: con User-Agent `okhttp/4.12.0` le risposte sono JSON, non la pagina `sgcaptcha`.
+- [ ] **PHP come FPM/LiteSpeed**: il lavoro in `defer()` deve girare dopo l'invio della risposta. Verificare confrontando i
+  tempi di una richiesta su `/cancella-account/codice` con quelli dell'invio email (la risposta non deve attendere l'SMTP).
+- [ ] **Scheduler**: entro pochi minuti dal primo cron `prices:import` gira ogni 2 minuti e `GET /v1/health` mostra
+  `prezzo_aggiornato: true`.
+- [ ] `.env` con permessi `600`; `APP_DEBUG=false` (una pagina d'errore non mostra stack trace); `laravel.log` senza email in chiaro.
+
+## 5. Prova di fumo e prova completa (api-prova)
+
+Prova di fumo, con `curl -A "okhttp/4.12.0"`:
+
+- [ ] `GET /v1/health` → 200 JSON con `prezzo_aggiornato: true` entro 5 minuti dal primo cron.
+- [ ] `GET /v1/prices/latest` senza token → 401.
+- [ ] Le intestazioni contengono `Strict-Transport-Security`.
+
+Prova completa con l'indirizzo aziendale di Enzo, che riceve il codice:
+
+- [ ] Accesso e token.
+- [ ] Ultimo prezzo, storico `1w` e catalogo (24 voci).
+- [ ] Installazione con un codice push di prova; soglia massima appena sotto il prezzo attuale (multiplo di 0,50); al
+  ciclo successivo la soglia risulta «scattata». La notifica vera si prova nel Piano 2 con l'app.
+- [ ] Richiesta di quotazione con cognome «PROVA N52»: lead in Zoho con fonte «App» ed email a servizioclienti.
+  **Enzo cancella poi il lead di prova** (come nella N46).
+- [ ] Cancellazione dell'account dalla pagina web.
+
+## 6. Rilascio con lo script
+
+```
+deploy/deploy.sh prova --dry-run                    # mostra solo i comandi remoti
+deploy/deploy.sh prova                              # ramo main
+deploy/deploy.sh prova --branch <ramo>
+deploy/deploy.sh produzione --conferma-produzione   # solo con l'ok esplicito di Enzo
+```
+
+Lo script (Git Bash su Windows) usa `ssh.exe` di Windows, chiave `C:\Users\abyss\.ssh\ID-55008200`, porta 18765,
+utente `u14-m8gd0jcnfdov`, host `ssh.sterlinaoro.it`; modificabili con le variabili `SSH_BIN`, `SSH_KEY`, `SSH_USER`,
+`SSH_HOST`, `SSH_PORT`, `PHP_BIN`, `COMPOSER_PHAR`, `REPO_BRANCH`. Esegue sul server (con `set -euo pipefail`, quindi si
+ferma al primo errore): `git fetch`, `git reset --hard origin/<ramo>`, `composer install --no-dev --optimize-autoloader`,
+`artisan migrate --force`, `config:cache`, `route:cache`, poi stampa il commit (`git rev-parse --short HEAD`) e il
+risultato di `GET /v1/health`. Non stampa mai il contenuto di `.env`.
+
+## 7. Rollback
+
+1. Annotare il commit corrente (lo script lo stampa) e individuare quello precedente (`git log --oneline`).
+2. Se l'ultimo rilascio ha applicato migrazioni: `php84 artisan migrate:rollback --step=<n>` **prima** di tornare
+   indietro con il codice (servono i file di migrazione del codice nuovo). Un rollback può eliminare colonne o tabelle:
+   valutare l'effetto sui dati.
+3. Sul server, in `app/`: `git reset --hard <commit precedente>`, poi
+   `/usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`, `php84 artisan config:cache`,
+   `php84 artisan route:cache`.
+4. Verificare `GET /v1/health`. Ripristinare un backup del database solo se le migrazioni non sono reversibili.
