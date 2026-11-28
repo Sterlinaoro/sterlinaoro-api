@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Accounts\DeleteAccount;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
 
 class AccountController extends Controller
 {
@@ -26,15 +26,9 @@ class AccountController extends Controller
         return response()->noContent();
     }
 
-    public function destroy(Request $request): Response
+    public function destroy(Request $request, DeleteAccount $deleteAccount): Response
     {
-        $user = $request->user();
-
-        DB::transaction(function () use ($user) {
-            // personal_access_tokens non ha chiave esterna verso users; quote_requests va a cascata.
-            $user->tokens()->delete();
-            $user->delete();
-        });
+        $deleteAccount->handle($request->user());
 
         return response()->noContent();
     }

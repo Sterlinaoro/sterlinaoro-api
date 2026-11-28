@@ -1,0 +1,99 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Mail\LoginCodeMail;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Tests\TestCase;
+
+class AccountDeletionPageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const SENT = "Se l'indirizzo è registrato, ti abbiamo inviato un codice.";
+
+    public function test_page_shows_email_form_and_explanation(): void
+    {
+        $this->get('/cancella-account')
+            ->assertOk()
+            ->assertSee('lang="it"', false)
+            ->assertSee('noindex', false)
+            ->assertSee('180 giorni')
+            ->assertSee('name="email"', false);
+    }
+
+    public function test_welcome_route_is_gone(): void
+    {
+        $this->get('/')->assertNotFound();
+    }
+
+    public function test_full_flow_deletes_account(): void
+    {
+        Mail::fake();
+        $user = User::factory()->create(['email' => 'mario@example.it']);
+        $user->createToken('app');
+        $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
+
+        $this->post('/cancella-account/codice', ['email' => ' Mario@Example.IT '])
+            ->assertOk()->assertSee(self::SENT);
+
+        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+
+        $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => $code])
+            ->assertOk()->assertSee('Account cancellato.');
+
+        $this->assertDatabaseMissing('users', ['email' => 'mario@example.it']);
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+        $this->assertDatabaseCount('quote_requests', 0);
+    }
+
+    public function test_unknown_email_gets_same_response(): void
+    {
+        Mail::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+
+        $known = $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        $unknown = $this->post('/cancella-account/codice', ['email' => 'nessuno@example.it']);
+
+        $known->assertOk()->assertSee(self::SENT);
+        $unknown->assertOk()->assertSee(self::SENT);
+        Mail::assertSent(LoginCodeMail::class, 1);
+        Mail::assertNotSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('nessuno@example.it'));
+        $this->assertDatabaseMissing('login_codes', ['email' => 'nessuno@example.it']);
+    }
+
+    public function test_wrong_code_does_not_delete(): void
+    {
+        Mail::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+        $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+        $wrong = $code === '000000' ? '111111' : '000000';
+
+        $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => $wrong])
+            ->assertOk()->assertSee('Codice non valido o scaduto.')->assertDontSee('Account cancellato.');
+
+        $this->assertDatabaseHas('users', ['email' => 'mario@example.it']);
+    }
+
+    public function test_confirm_for_unknown_user_fails_without_deleting(): void
+    {
+        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => '123456'])
+            ->assertOk()->assertSee('Codice non valido o scaduto.');
+    }
+
+    public function test_invalid_email_is_rejected(): void
+    {
+        $this->post('/cancella-account/codice', ['email' => 'non-una-email'])
+            ->assertOk()->assertSee('indirizzo email valido')->assertDontSee(self::SENT);
+    }
+
+    public function test_csrf_is_enforced(): void
+    {
+        // Il middleware CSRF si disattiva da solo quando l'app gira in ambiente di test.
+        $this->app['env'] = 'production';
+        $this->post('/cancella-account/codice', ['email' => 'mario@example.it'])->assertStatus(419);
+    }
+}

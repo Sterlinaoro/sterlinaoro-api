@@ -25,5 +25,5 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->shouldRenderJsonWhen(fn (Request $request) => true);
+        $exceptions->shouldRenderJsonWhen(fn (Request $request) => ! $request->is('cancella-account*'));
     })->create();
