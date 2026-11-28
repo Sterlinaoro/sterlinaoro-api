@@ -59,7 +59,7 @@ class InstallationController extends Controller
         ])->after(function ($validator) use ($request) {
             $min = $request->input('min_eur_g');
             $max = $request->input('max_eur_g');
-            if (! $validator->errors()->any() && $min !== null && $max !== null && (float) $min >= (float) $max) {
+            if (! $validator->errors()->any() && $min !== null && $max !== null && (int) round($min * 100) >= (int) round($max * 100)) {
                 $validator->errors()->add('min_eur_g', 'La soglia minima deve essere inferiore alla massima.');
             }
         })->validate();

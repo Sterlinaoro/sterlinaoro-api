@@ -43,13 +43,13 @@ class SeparationTest extends TestCase
 
     public function test_installation_requests_do_not_log_account_data(): void
     {
-        // Log::spy() sostituirebbe il logger e non vedrebbe le chiamate dirette al canale:
-        // ascoltiamo invece MessageLogged, emesso per ogni voce di log scritta.
+        // Logger reale + listener MessageLogged (Log::spy() sostituirebbe il logger e il listener
+        // non scatterebbe mai). Il canarino prova che la cattura funziona.
         $entries = [];
         Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$entries) {
-            $entries[] = $e->message.' '.json_encode($e->context);
+            $entries[] = $e->message.' '.json_encode($e->context, JSON_UNESCAPED_UNICODE);
         });
-        Log::spy();
+        Log::debug('canary');
 
         $r = $this->postJson('/v1/installations', ['platform' => 'android'])->assertCreated();
         $h = ['Authorization' => 'Installation '.$r->json('installation_id').':'.$r->json('segreto')];
@@ -60,12 +60,13 @@ class SeparationTest extends TestCase
         $this->deleteJson('/v1/installation', [], $h)->assertNoContent();
         $this->artisan('installations:prune')->assertSuccessful();
 
+        $this->assertContains('canary []', $entries, 'il listener non cattura i log: il test non verificherebbe nulla');
         foreach ($entries as $entry) {
+            if ($entry === 'canary []') {
+                continue;
+            }
             $this->assertStringNotContainsString('@', $entry);
             $this->assertStringNotContainsString('user_id', $entry);
         }
-        Log::shouldNotHaveReceived('error');
-        Log::shouldNotHaveReceived('warning');
-        Log::shouldNotHaveReceived('info');
     }
 }

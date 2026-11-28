@@ -87,6 +87,8 @@ class InstallationTest extends TestCase
         $h = $this->auth($id, $secret);
 
         $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 100, 'max_eur_g' => 100], $h)->assertStatus(422);
+        // uguali una volta arrotondati ai centesimi
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 95.499, 'max_eur_g' => 95.5], $h)->assertStatus(422);
         $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 110, 'max_eur_g' => 100], $h)->assertStatus(422);
         $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 100, 'max_eur_g' => 100.5], $h)->assertOk();
     }
