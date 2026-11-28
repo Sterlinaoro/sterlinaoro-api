@@ -42,6 +42,12 @@ class MaskEmails
                 $data[$key] = $this->mask($value);
             } elseif (is_array($value)) {
                 $data[$key] = $this->maskArray($value);
+            } elseif ($value instanceof \Throwable) {
+                // Stringa mascherata (messaggio, trace ed eccezioni precedenti):
+                // il formatter di Monolog non puo piu stampare email in chiaro.
+                $data[$key] = $this->mask((string) $value);
+            } elseif ($value instanceof \Stringable) {
+                $data[$key] = $this->mask((string) $value);
             }
         }
 
