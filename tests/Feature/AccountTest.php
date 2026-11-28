@@ -58,16 +58,23 @@ class AccountTest extends TestCase
         $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
         $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
         $other->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
+        foreach ([$user->email, $other->email] as $email) {
+            DB::table('login_codes')->insert([
+                'email' => $email, 'code_hash' => 'h', 'expires_at' => now()->addMinutes(5), 'attempts' => 0, 'created_at' => now(),
+            ]);
+        }
 
         $this->withToken($token)->deleteJson('/v1/account')->assertNoContent();
 
         $this->assertDatabaseMissing('users', ['id' => $user->id]);
         $this->assertSame(0, DB::table('personal_access_tokens')->where('tokenable_id', $user->id)->count());
         $this->assertSame(0, QuoteRequest::where('user_id', $user->id)->count());
+        $this->assertSame(0, DB::table('login_codes')->where('email', $user->email)->count());
         // L'altro utente non viene toccato.
         $this->assertDatabaseHas('users', ['id' => $other->id]);
         $this->assertSame(1, DB::table('personal_access_tokens')->count());
         $this->assertSame(1, QuoteRequest::count());
+        $this->assertSame(1, DB::table('login_codes')->where('email', $other->email)->count());
     }
 
     public function test_installation_credential_is_rejected_on_account_routes(): void

@@ -48,9 +48,12 @@ class AccountDeletionPageController extends Controller
         $code = $request->input('codice');
         $code = is_string($code) ? trim($code) : '';
 
+        // Stesso lavoro sul database che l'account esista o no: verifica del codice e ricerca, poi la decisione.
+        // Verifica senza consumo: se l'account si cancella, DeleteAccount elimina anche i codici dell'email.
+        $valid = $this->codes->verify($email, $code, consume: false);
         $user = User::where('email', $email)->first();
 
-        if (! $user || ! $this->codes->verify($email, $code)) {
+        if (! $user || ! $valid) {
             return view('cancella-account', [
                 'step' => 'code',
                 'email' => $email,

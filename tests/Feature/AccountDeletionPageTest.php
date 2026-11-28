@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Auth\LoginCodeService;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
@@ -47,6 +49,7 @@ class AccountDeletionPageTest extends TestCase
         $this->assertDatabaseMissing('users', ['email' => 'mario@example.it']);
         $this->assertDatabaseCount('personal_access_tokens', 0);
         $this->assertDatabaseCount('quote_requests', 0);
+        $this->assertDatabaseCount('login_codes', 0);
     }
 
     public function test_unknown_email_gets_same_response(): void
@@ -105,6 +108,24 @@ class AccountDeletionPageTest extends TestCase
     {
         $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => '123456'])
             ->assertOk()->assertSee('Codice non valido o scaduto.');
+    }
+
+    public function test_confirm_checks_the_code_also_for_unknown_user(): void
+    {
+        // Codice chiesto dall'app per un'email senza account: la verifica avviene comunque (stesso lavoro sul
+        // database nei due casi), ma senza account non si cancella nulla e il messaggio è lo stesso.
+        Mail::fake();
+        app(LoginCodeService::class)->issue('nessuno@example.it');
+        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+        $wrong = $code === '000000' ? '111111' : '000000';
+
+        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $wrong])
+            ->assertOk()->assertSee('Codice non valido o scaduto.');
+        $this->assertEquals(1, DB::table('login_codes')->where('email', 'nessuno@example.it')->value('attempts'));
+
+        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $code])
+            ->assertOk()->assertSee('Codice non valido o scaduto.')->assertDontSee('Account cancellato.');
+        $this->assertDatabaseCount('users', 0);
     }
 
     public function test_invalid_email_is_rejected(): void
