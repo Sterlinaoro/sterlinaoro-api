@@ -47,7 +47,7 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `APP_DEBUG` | `false` |
 | `APP_KEY` | generata **sul server** con `/usr/local/bin/php84 artisan key:generate`; non riusare quella locale |
 | `APP_URL` | `https://api-prova.sterlinaoro.it` (prova) / `https://api.sterlinaoro.it` (produzione) |
-| `APP_TIMEZONE` | `UTC`. **Non cambiare**: i timestamp dei prezzi assumono UTC |
+| `APP_TIMEZONE` | `UTC`. **Non cambiare**: il servizio salva e confronta tutti gli orari in UTC |
 | `LOG_CHANNEL` | `stack`. **Non passare a `single`/`daily`**: la mascheratura delle email è agganciata al canale `stack` |
 | `LOG_STACK` | `single` (canale interno dello stack) |
 | `LOG_LEVEL` | `warning` (o `info`); non `debug` |
@@ -55,13 +55,15 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | MySQL del sito (creato in Site Tools) |
 | `CACHE_STORE` | `database`. Nota: il token di accesso Zoho è salvato qui **in chiaro** per al massimo 55 minuti |
 | `SESSION_DRIVER`, `QUEUE_CONNECTION` | `database` (come da `.env.example`) |
-| `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log` |
+| `SESSION_SECURE_COOKIE` | `true`: il cookie di sessione della pagina `/cancella-account` viaggia solo su HTTPS |
+| `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log`. Con `APP_ENV=production` e mailer `log` o `array` il servizio non si avvia (errore esplicito), anche durante il rilascio |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SCHEME` | SMTP SiteGround della casella `app@sterlinaoro.it` (host e porta da Site Tools; es. porta 465 con `MAIL_SCHEME=smtps`) |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | credenziali di `app@sterlinaoro.it` |
 | `MAIL_TIMEOUT` | `10` (secondi). Letta da `config/mail.php` (predefinito 10 s): impedisce che una risposta attenda a lungo l'SMTP |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `app@sterlinaoro.it`, `"SterlinaOro"` |
 | `STO_WP_BASE_URL` | prova: `https://www.staging27.sterlinaoro.it` (richiede il certificato di staging, F0.10); produzione: `https://www.sterlinaoro.it` |
 | `STO_WP_CATALOG_KEY` | stesso valore della costante `STO_APP_CATALOG_KEY` nel `wp-config.php` del WordPress di destinazione |
+| `STO_WP_TIMEZONE` | vuoto = `Europe/Rome`. Fuso dell'ora con cui WordPress salva i prezzi (`current_time('mysql')`, ora locale del sito): il servizio la converte in UTC. Deve coincidere con il fuso impostato in WordPress (Impostazioni > Generali; oggi `Europe/Rome`) |
 | `STO_ZOHO_CLIENT_ID`, `STO_ZOHO_CLIENT_SECRET`, `STO_ZOHO_REFRESH_TOKEN` | client API Zoho (account condiviso di Alessio); da 1Password |
 | `STO_ZOHO_ACCOUNTS_URL`, `STO_ZOHO_API_DOMAIN` | vuoti = `https://accounts.zoho.eu` e `https://www.zohoapis.eu` |
 | `STO_EXPO_ACCESS_TOKEN` | token di accesso Expo per le push |
@@ -81,11 +83,27 @@ In Site Tools > Devs > Cron Jobs, ogni minuto:
 Se SiteGround non consente l'intervallo di 1 minuto, ogni 2 minuti (`*/2 * * * *`): `prices:import` è già pianificato ogni
 2 minuti.
 
+Comandi pianificati (`routes/console.php`), ognuno con un lock anti-sovrapposizione di 10 minuti:
+
+| Comando | Quando | Cosa fa |
+|---|---|---|
+| `prices:import` | ogni 2 minuti | copia l'ultimo prezzo da WordPress e controlla le soglie (salta il controllo se il prezzo varia di oltre il 10%) |
+| `login-codes:prune` | ogni 15 minuti (con il cron ogni 2 minuti: alle :00 e alle :30) | cancella i codici di accesso scaduti |
+| `installations:prune` | ogni giorno alle 03:00 UTC | cancella le installazioni senza contatti da oltre 180 giorni |
+| `prices:prune` | ogni giorno alle 03:10 UTC | cancella i prezzi copiati da oltre 30 giorni |
+
 ## 4. Controlli al primo rilascio
 
 - [ ] **HSTS**: `curl -sI -A "okhttp/4.12.0" https://<sito>/v1/health` contiene `Strict-Transport-Security`. Se manca,
   configurare `trustProxies` in `bootstrap/app.php` per il proxy di SiteGround.
 - [ ] **WAF/captcha**: con User-Agent `okhttp/4.12.0` le risposte sono JSON, non la pagina `sgcaptcha`.
+- [ ] **IP del client reale**: aprire `/cancella-account` da un IP noto (es. quello mostrato da un sito «qual è il mio IP»)
+  e leggere la riga corrispondente in `sessions.ip_address` (oppure registrare per prova `request()->ip()` nel log e
+  poi togliere la riga). Se compare l'indirizzo del proxy di SiteGround invece di quello reale, configurare
+  `trustProxies` in `bootstrap/app.php`: altrimenti i limiti per IP (codici di accesso, installazioni, rotte
+  dell'installazione) diventano limiti globali condivisi da tutti gli utenti.
+- [ ] **MAIL_MAILER=smtp verificato**: nel `.env` `MAIL_MAILER=smtp` (non `log` né `array`) e una prova di invio reale
+  (codice di accesso alla propria casella) arriva a destinazione.
 - [ ] **PHP come FPM/LiteSpeed**: il lavoro in `defer()` deve girare dopo l'invio della risposta. Verificare confrontando i
   tempi di una richiesta su `/cancella-account/codice` con quelli dell'invio email (la risposta non deve attendere l'SMTP).
 - [ ] **Scheduler**: entro pochi minuti dal primo cron `prices:import` gira ogni 2 minuti e `GET /v1/health` mostra
@@ -97,7 +115,8 @@ Se SiteGround non consente l'intervallo di 1 minuto, ogni 2 minuti (`*/2 * * * *
 Prova di fumo, con `curl -A "okhttp/4.12.0"`:
 
 - [ ] `GET /v1/health` → 200 JSON con `prezzo_aggiornato: true` entro 5 minuti dal primo cron.
-- [ ] `GET /v1/prices/latest` senza token → 401.
+- [ ] `GET /v1/prices/latest` senza token → 401 JSON `{"message":"Unauthenticated."}`, anche senza intestazione
+  `Accept: application/json` (non 500).
 - [ ] Le intestazioni contengono `Strict-Transport-Security`.
 
 Prova completa con l'indirizzo aziendale di Enzo, che riceve il codice:
@@ -122,9 +141,12 @@ deploy/deploy.sh produzione --conferma-produzione   # solo con l'ok esplicito di
 Lo script (Git Bash su Windows) usa `ssh.exe` di Windows, chiave `C:\Users\abyss\.ssh\ID-55008200`, porta 18765,
 utente `u14-m8gd0jcnfdov`, host `ssh.sterlinaoro.it`; modificabili con le variabili `SSH_BIN`, `SSH_KEY`, `SSH_USER`,
 `SSH_HOST`, `SSH_PORT`, `PHP_BIN`, `COMPOSER_PHAR`, `REPO_BRANCH`. Esegue sul server (con `set -euo pipefail`, quindi si
-ferma al primo errore): `git fetch`, `git reset --hard origin/<ramo>`, `composer install --no-dev --optimize-autoloader`,
-`artisan migrate --force`, `config:cache`, `route:cache`, poi stampa il commit (`git rev-parse --short HEAD`) e il
-risultato di `GET /v1/health`. Non stampa mai il contenuto di `.env`.
+ferma al primo errore): `git fetch`, `git reset --hard origin/<ramo>`, `composer install --no-dev --optimize-autoloader`
+(con stdin da `/dev/null`, perché lo script stesso arriva da stdin), `artisan config:clear` (le migrazioni leggono il
+`.env` attuale, non la configurazione in cache del rilascio precedente), `artisan migrate --force`, `config:cache`,
+`route:cache`, poi stampa il commit (`git rev-parse --short HEAD`) e il risultato di `GET /v1/health` con `curl -f`. Se la
+verifica di salute fallisce (errore HTTP o servizio non raggiungibile) stampa un messaggio di errore dopo il riepilogo
+ed esce con codice diverso da zero. Non stampa mai il contenuto di `.env`.
 
 ## 7. Rollback
 
