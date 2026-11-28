@@ -6,6 +6,7 @@ use App\Models\Threshold;
 use App\Push\ExpoPushClient;
 use App\Push\PushUnavailableException;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class ThresholdChecker
 {
@@ -16,8 +17,21 @@ class ThresholdChecker
 
     public function __construct(private ExpoPushClient $push) {}
 
-    /** Restituisce quante soglie sono state segnate come scattate. */
+    /** Restituisce quante soglie sono state segnate come scattate. Non lancia mai. */
     public function run(float $eurG): int
+    {
+        $count = 0;
+
+        try {
+            $this->process($eurG, $count);
+        } catch (Throwable $e) {
+            Log::warning('Controllo soglie interrotto', ['error' => $e::class.': '.$e->getMessage()]);
+        }
+
+        return $count;
+    }
+
+    private function process(float $eurG, int &$count): void
     {
         $price = self::cents($eurG);
 
@@ -29,7 +43,6 @@ class ThresholdChecker
                 ? $price >= self::cents((float) $t->price_eur_g)
                 : $price <= self::cents((float) $t->price_eur_g));
 
-        $count = 0;
         $toSend = [];
         foreach ($triggered as $threshold) {
             $token = $threshold->installation?->push_token;
@@ -50,41 +63,54 @@ class ThresholdChecker
             ]];
         }
 
-        if ($toSend === []) {
-            return $count;
-        }
-
-        try {
-            $tickets = $this->push->send(array_column($toSend, 'message'));
-        } catch (PushUnavailableException $e) {
-            Log::warning('Expo Push non disponibile, soglie lasciate attive', ['error' => $e->getMessage()]);
-
-            return $count;
-        }
-
-        foreach ($toSend as $i => $item) {
-            /** @var Threshold $threshold */
-            $threshold = $item['threshold'];
-            $ticket = $tickets[$i] ?? null;
-            $status = $ticket['status'] ?? null;
-            $error = $ticket['details']['error'] ?? null;
-
-            if ($status === 'ok') {
-                $this->markTriggered($threshold);
-                $count++;
-            } elseif ($status === 'error' && $error === 'DeviceNotRegistered') {
-                $threshold->installation->update(['push_token' => null]);
-                $this->markTriggered($threshold);
-                $count++;
-            } else {
-                Log::warning('Notifica soglia non inviata', [
-                    'installation' => $threshold->installation_id,
-                    'error' => $error ?? $status ?? 'ticket mancante',
+        $chunks = array_chunk($toSend, 100);
+        foreach ($chunks as $index => $chunk) {
+            $tickets = null;
+            try {
+                $tickets = $this->push->send(array_column($chunk, 'message'));
+                if (count($tickets) !== count($chunk)) {
+                    throw new PushUnavailableException('numero di biglietti diverso dai messaggi');
+                }
+            } catch (PushUnavailableException $e) {
+                $left = count($toSend) - $index * 100;
+                Log::warning('Expo Push non disponibile, soglie lasciate attive', [
+                    'error' => $e->getMessage(),
+                    'soglie_attive' => $left,
                 ]);
+
+                return;
+            }
+
+            foreach ($chunk as $i => $item) {
+                $count += $this->applyTicket($item['threshold'], $tickets[$i]);
             }
         }
+    }
 
-        return $count;
+    private function applyTicket(Threshold $threshold, mixed $ticket): int
+    {
+        $ticket = is_array($ticket) ? $ticket : [];
+        $status = $ticket['status'] ?? null;
+        $error = $ticket['details']['error'] ?? null;
+
+        if ($status === 'ok') {
+            $this->markTriggered($threshold);
+
+            return 1;
+        }
+        if ($status === 'error' && $error === 'DeviceNotRegistered') {
+            $threshold->installation->update(['push_token' => null]);
+            $this->markTriggered($threshold);
+
+            return 1;
+        }
+
+        Log::warning('Notifica soglia non inviata', [
+            'installation' => $threshold->installation_id,
+            'error' => is_string($error) ? $error : ($status ?? 'ticket non valido'),
+        ]);
+
+        return 0;
     }
 
     private function markTriggered(Threshold $threshold): void

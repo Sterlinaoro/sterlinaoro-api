@@ -7,6 +7,7 @@ use ArrayObject;
 use App\Models\Installation;
 use App\Models\Threshold;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use IlluminateHttpClientConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -166,5 +167,114 @@ class ThresholdCheckerTest extends TestCase
 
         $this->assertCount(1, $calls);
         $this->assertEqualsWithDelta(107.4387, $calls[0], 0.0001);
+    }
+
+    /** @return array<int, Installation> */
+    private function many(int $n): array
+    {
+        $list = [];
+        for ($k = 0; $k < $n; $k++) {
+            $i = Installation::create(['secret_hash' => hash('sha256', 's'), 'push_token' => 'ExponentPushToken['.$k.']', 'platform' => 'ios']);
+            $this->threshold($i, 'max', '110.00');
+            $list[] = $i;
+        }
+
+        return $list;
+    }
+
+    private function oks(int $n): array
+    {
+        return array_fill(0, $n, ['status' => 'ok']);
+    }
+
+    public function test_101_thresholds_use_two_requests_and_tickets_map_in_order(): void
+    {
+        $tickets = $this->oks(100);
+        $tickets[56] = ['status' => 'error', 'details' => ['error' => 'DeviceNotRegistered']];
+        Http::fake([self::EXPO => Http::sequence()
+            ->push(['data' => $tickets])
+            ->push(['data' => $this->oks(1)])]);
+        $list = $this->many(101);
+        $order = Threshold::orderBy('id')->get()->map(fn ($t) => $t->installation_id)->all();
+        // l'ordine dei messaggi segue l'ordine di lettura delle soglie (id crescente)
+        $cleared = $order[56];
+
+        $this->assertSame(101, $this->run_(111.00));
+
+        Http::assertSentCount(2);
+        $sizes = [];
+        Http::assertSent(function (Request $r) use (&$sizes) {
+            $sizes[] = count($r->data());
+
+            return true;
+        });
+        $this->assertSame([100, 1], $sizes);
+        $this->assertSame(1, Installation::whereNull('push_token')->count());
+        $this->assertNull(Installation::find($cleared)->push_token);
+        $this->assertSame(0, Threshold::where('active', true)->count());
+    }
+
+    public function test_second_chunk_503_keeps_only_its_thresholds_active(): void
+    {
+        Http::fake([self::EXPO => Http::sequence()
+            ->push(['data' => $this->oks(100)])
+            ->push('down', 503)]);
+        $this->many(101);
+
+        $this->assertSame(100, $this->run_(111.00));
+
+        $this->assertSame(1, Threshold::where('active', true)->count());
+        $this->assertSame(100, Threshold::where('active', false)->whereNotNull('triggered_at')->count());
+    }
+
+    public function test_http_429_keeps_threshold_active(): void
+    {
+        Http::fake([self::EXPO => Http::response('slow down', 429)]);
+        $this->many(1);
+
+        $this->assertSame(0, $this->run_(111.00));
+        $this->assertSame(1, Threshold::where('active', true)->count());
+    }
+
+    public function test_connection_exception_keeps_threshold_active(): void
+    {
+        Http::fake([self::EXPO => fn () => throw new ConnectionException('boom')]);
+        $this->many(1);
+
+        $this->assertSame(0, $this->run_(111.00));
+        $this->assertSame(1, Threshold::where('active', true)->count());
+    }
+
+    public function test_ticket_count_mismatch_keeps_chunk_active(): void
+    {
+        Http::fake([self::EXPO => Http::response(['data' => $this->oks(1)])]);
+        $this->many(2);
+
+        $this->assertSame(0, $this->run_(111.00));
+        $this->assertSame(2, Threshold::where('active', true)->count());
+    }
+
+    public function test_bearer_header_present_when_configured_and_absent_when_empty(): void
+    {
+        Http::fake([self::EXPO => Http::response(['data' => $this->oks(1)])]);
+        $this->many(1);
+        config(['sterlinaoro.expo_access_token' => 'secret-token']);
+        $this->run_(111.00);
+        Http::assertSent(fn (Request $r) => $r->hasHeader('Authorization', 'Bearer secret-token'));
+
+        Http::fake([self::EXPO => Http::response(['data' => $this->oks(1)])]);
+        Threshold::query()->update(['active' => true]);
+        config(['sterlinaoro.expo_access_token' => '']);
+        $this->run_(111.00);
+        Http::assertSent(fn (Request $r) => ! $r->hasHeader('Authorization'));
+    }
+
+    public function test_run_never_throws_on_malformed_ticket(): void
+    {
+        Http::fake([self::EXPO => Http::response(['data' => ['oops']])]);
+        $this->many(1);
+
+        $this->assertSame(0, $this->run_(111.00));
+        $this->assertSame(1, Threshold::where('active', true)->count());
     }
 }
