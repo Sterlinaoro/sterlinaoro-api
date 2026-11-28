@@ -8,6 +8,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -110,6 +112,30 @@ class QuoteRequestTest extends TestCase
         $this->assertDatabaseHas('quote_requests', ['status' => 'lead_non_creato', 'zoho_lead_id' => null]);
         Mail::assertSent(QuoteNotificationMail::class, fn (QuoteNotificationMail $m) => str_contains($m->envelope()->subject, 'LEAD NON IN ZOHO')
             && str_contains($m->render(), 'Lead NON creato su Zoho CRM'));
+    }
+
+    public function test_incomplete_zoho_config_logs_warning_and_still_emails(): void
+    {
+        config(['sterlinaoro.zoho.refresh_token' => null]);
+        Http::fake();
+        Mail::fake();
+        $warnings = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$warnings) {
+            if ($e->level === 'warning') {
+                $warnings[] = $e->message.' '.json_encode($e->context);
+            }
+        });
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth())->assertCreated();
+
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('quote_requests', ['status' => 'lead_non_creato']);
+        Mail::assertSent(QuoteNotificationMail::class);
+        $this->assertCount(1, array_filter($warnings, fn ($w) => str_contains($w, 'configurazione Zoho incompleta')));
+        foreach ($warnings as $w) {
+            $this->assertStringNotContainsString('cid', $w);
+            $this->assertStringNotContainsString('sec', $w);
+        }
     }
 
     public function test_both_fail_returns_502(): void

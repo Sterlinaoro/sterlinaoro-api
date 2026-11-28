@@ -13,8 +13,14 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class RejectPortfolioFields
 {
+    /**
+     * Confronto esatto, senza distinzione tra maiuscole e minuscole: `min_eur_g`/`max_eur_g` (le soglie
+     * arrotondate) restano ammesse.
+     */
     public const FORBIDDEN_KEYS = [
         'voci', 'items', 'portafoglio', 'quantita', 'fino_g', 'grammi', 'valore', 'peso', 'titolo',
+        // campi del portafoglio cifrato sul telefono (spec §5.3)
+        'fino_g_unita', 'peso_lordo_g', 'titolo_millesimi', 'soglie_utente', 'min_eur', 'max_eur', 'min_pct', 'max_pct',
     ];
 
     public const EXEMPT_ROUTE = 'quote-requests.store';

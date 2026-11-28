@@ -18,7 +18,8 @@ Route::prefix('v1')->group(function () {
     Route::post('/installations', [InstallationController::class, 'store'])
         ->middleware('throttle:installations')->name('installations.store');
 
-    Route::middleware('auth.installation')->group(function () {
+    // Limite per IP prima dell'autenticazione: frena anche i tentativi con credenziali sbagliate.
+    Route::middleware(['throttle:installation-api', 'auth.installation'])->group(function () {
         Route::delete('/installation', [InstallationController::class, 'destroy']);
         Route::put('/installation/push-token', [InstallationController::class, 'pushToken']);
         Route::get('/installation/thresholds', [InstallationController::class, 'showThresholds']);

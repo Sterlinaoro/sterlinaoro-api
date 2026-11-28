@@ -16,6 +16,8 @@ class ZohoLeadClient
     {
         $cfg = config('sterlinaoro.zoho');
         if (! $cfg['client_id'] || ! $cfg['client_secret'] || ! $cfg['refresh_token']) {
+            Log::warning('Zoho: configurazione Zoho incompleta, lead non creato');
+
             return null;
         }
 

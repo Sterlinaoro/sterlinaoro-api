@@ -34,6 +34,16 @@ class HealthTest extends TestCase
             ->assertHeader('Strict-Transport-Security', 'max-age=31536000');
     }
 
+    public function test_security_headers_on_api_and_web_page(): void
+    {
+        foreach ([$this->getJson('/v1/health'), $this->get('/cancella-account')] as $response) {
+            $response->assertOk()
+                ->assertHeader('X-Frame-Options', 'DENY')
+                ->assertHeader('X-Content-Type-Options', 'nosniff')
+                ->assertHeader('Referrer-Policy', 'no-referrer');
+        }
+    }
+
     public function test_no_hsts_header_on_http(): void
     {
         $this->getJson('http://localhost/v1/health')

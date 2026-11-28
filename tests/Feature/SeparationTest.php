@@ -61,6 +61,22 @@ class SeparationTest extends TestCase
         $this->withToken($token)->deleteJson('/v1/installation')->assertStatus(401);
     }
 
+    public function test_installation_creation_rejects_any_authorization_header(): void
+    {
+        $token = User::factory()->create()->createToken('app')->plainTextToken;
+        $body = ['error' => 'credenziali_non_ammesse'];
+
+        $this->postJson('/v1/installations', ['platform' => 'ios'], ['Authorization' => 'Bearer '.$token])
+            ->assertStatus(401)->assertExactJson($body);
+        $this->postJson('/v1/installations', ['platform' => 'ios'], ['Authorization' => 'Installation x:y'])
+            ->assertStatus(401)->assertExactJson($body);
+        $this->postJson('/v1/installations', ['platform' => 'ios'], ['Authorization' => 'qualunque'])
+            ->assertStatus(401)->assertExactJson($body);
+        $this->assertDatabaseCount('installations', 0);
+
+        $this->postJson('/v1/installations', ['platform' => 'ios'])->assertCreated();
+    }
+
     public function test_installation_credential_does_not_authenticate_an_account(): void
     {
         $r = $this->postJson('/v1/installations', ['platform' => 'ios'])->assertCreated();

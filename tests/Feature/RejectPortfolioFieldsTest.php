@@ -29,7 +29,9 @@ class RejectPortfolioFieldsTest extends TestCase
 
     public function test_rejects_every_forbidden_key_at_any_depth(): void
     {
-        foreach (['voci', 'items', 'portafoglio', 'quantita', 'fino_g', 'grammi', 'valore', 'peso', 'titolo'] as $key) {
+        foreach (['voci', 'items', 'portafoglio', 'quantita', 'fino_g', 'grammi', 'valore', 'peso', 'titolo',
+            'fino_g_unita', 'peso_lordo_g', 'titolo_millesimi', 'soglie_utente', 'min_eur', 'max_eur', 'min_pct',
+            'max_pct', 'Min_EUR'] as $key) {
             $this->postJson('/v1/_test/echo', ['x' => [['y' => [$key => 1]]]])
                 ->assertStatus(422)
                 ->assertExactJson(['error' => 'campo_non_ammesso']);
@@ -40,6 +42,12 @@ class RejectPortfolioFieldsTest extends TestCase
     {
         $this->postJson('/v1/_test/echo', ['email' => 'a@b.it', 'soglie' => [['direzione' => 'sopra']]])
             ->assertOk();
+    }
+
+    public function test_rounded_price_thresholds_are_allowed(): void
+    {
+        // Le soglie di prezzo arrotondate (€/g) sono l'unico dato di soglia che il server riceve.
+        $this->postJson('/v1/_test/echo', ['min_eur_g' => 95.5, 'max_eur_g' => 120])->assertOk();
     }
 
     public function test_quote_route_is_exempt(): void

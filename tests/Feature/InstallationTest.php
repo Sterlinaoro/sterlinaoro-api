@@ -67,6 +67,25 @@ class InstallationTest extends TestCase
         $this->postJson('/v1/installations', ['platform' => 'android'])->assertStatus(429);
     }
 
+    public function test_installation_routes_are_rate_limited_per_ip(): void
+    {
+        [$a, $sa] = $this->register();
+        [$b, $sb] = $this->register();
+
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson('/v1/installation/thresholds', $this->auth($a, $sa))->assertOk();
+        }
+
+        // 61a richiesta nel minuto dallo stesso IP: 429, anche con un'altra installazione o credenziali errate
+        // (il limite è per IP e viene prima dell'autenticazione).
+        $this->getJson('/v1/installation/thresholds', $this->auth($a, $sa))->assertStatus(429);
+        $this->getJson('/v1/installation/thresholds', $this->auth($b, $sb))->assertStatus(429);
+        $this->getJson('/v1/installation/thresholds', $this->auth($a, str_repeat('0', 64)))->assertStatus(429);
+        // Un altro IP non è toccato.
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.2'])
+            ->getJson('/v1/installation/thresholds', $this->auth($b, $sb))->assertOk();
+    }
+
     public function test_thresholds_must_be_multiples_of_050_and_in_range(): void
     {
         [$id, $secret] = $this->register();

@@ -14,6 +14,11 @@ class InstallationController extends Controller
 {
     public function store(Request $request): JsonResponse
     {
+        // Nessuna richiesta porta insieme le due credenziali (spec §6.3): la creazione non ne accetta alcuna.
+        if ($request->headers->has('Authorization')) {
+            return response()->json(['error' => 'credenziali_non_ammesse'], 401);
+        }
+
         $data = $request->validate(['platform' => ['required', 'in:ios,android']]);
 
         $secret = bin2hex(random_bytes(32));
