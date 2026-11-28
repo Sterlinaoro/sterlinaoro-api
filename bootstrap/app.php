@@ -23,6 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->appendToGroup('api', RejectPortfolioFields::class);
         $middleware->append(SecurityHeaders::class);
+        // Servizio solo API, senza pagina di login: gli ospiti ricevono sempre il 401 JSON, anche senza
+        // `Accept: application/json` (il redirect predefinito a route('login') darebbe un errore 500).
+        $middleware->redirectGuestsTo(fn () => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => ! $request->is('cancella-account*'));
