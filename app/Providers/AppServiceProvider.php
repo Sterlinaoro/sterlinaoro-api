@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Auth\LoginCodeService;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +23,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Richiesta del codice di accesso: 5 all'ora per email e 20 all'ora per IP.
+        RateLimiter::for('auth-code', fn (Request $request) => [
+            Limit::perHour(5)->by('email:'.LoginCodeService::normalize($request->input('email'))),
+            Limit::perHour(20)->by('ip:'.$request->ip()),
+        ]);
     }
 }
