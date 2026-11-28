@@ -49,7 +49,7 @@ class ScheduledCleanupTest extends TestCase
             'prices:import' => ['prices:import', '*/2 * * * *'],
             'login-codes:prune' => ['login-codes:prune', '*/15 * * * *'],
             'installations:prune' => ['installations:prune', '0 3 * * *'],
-            'prices:prune' => ['prices:prune', '15 3 * * *'],
+            'prices:prune' => ['prices:prune', '10 3 * * *'],
         ];
     }
 
