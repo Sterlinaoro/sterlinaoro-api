@@ -62,14 +62,34 @@ class CatalogTest extends TestCase
 
     public function test_serves_last_good_copy_when_wordpress_fails(): void
     {
-        Http::fake([self::URL => Http::response($this->payload('v1'))]);
+        Http::fakeSequence(self::URL)
+            ->push($this->payload('v1'))
+            ->push('boom', 500);
         $t = $this->token();
         $this->withToken($t)->getJson('/v1/catalog')->assertOk();
+        $this->assertSame($this->payload('v1'), Cache::get('catalogo.ultimo'));
 
         Cache::forget('catalogo.attuale');
-        Http::fake([self::URL => Http::response('boom', 500)]);
 
         $this->withToken($t)->getJson('/v1/catalog')->assertOk()->assertExactJson($this->payload('v1'));
+
+        Http::assertSentCount(2);
+        $this->assertSame($this->payload('v1'), Cache::get('catalogo.ultimo'));
+    }
+
+    public function test_invalid_response_keeps_stale_copy_untouched(): void
+    {
+        Cache::forever('catalogo.ultimo', $this->payload('v1'));
+        $bad = $this->payload('v2');
+        $bad['monete'][0]['fino_g'] = 0;
+        Http::fake([self::URL => Http::response($bad)]);
+
+        $this->withToken($this->token())->getJson('/v1/catalog')
+            ->assertOk()->assertExactJson($this->payload('v1'));
+
+        Http::assertSentCount(1);
+        $this->assertSame($this->payload('v1'), Cache::get('catalogo.ultimo'));
+        $this->assertNull(Cache::get('catalogo.attuale'));
     }
 
     public function test_invalid_shape_is_failure(): void
