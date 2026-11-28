@@ -3,6 +3,7 @@
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\HealthController;
+use App\Http\Controllers\InstallationController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -10,6 +11,16 @@ Route::prefix('v1')->group(function () {
 
     Route::post('/auth/code', [AuthController::class, 'code'])->middleware('throttle:auth-code');
     Route::post('/auth/verify', [AuthController::class, 'verify']);
+
+    Route::post('/installations', [InstallationController::class, 'store'])
+        ->middleware('throttle:installations')->name('installations.store');
+
+    Route::middleware('auth.installation')->group(function () {
+        Route::delete('/installation', [InstallationController::class, 'destroy']);
+        Route::put('/installation/push-token', [InstallationController::class, 'pushToken']);
+        Route::get('/installation/thresholds', [InstallationController::class, 'showThresholds']);
+        Route::put('/installation/thresholds', [InstallationController::class, 'updateThresholds']);
+    });
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/account', [AccountController::class, 'show']);

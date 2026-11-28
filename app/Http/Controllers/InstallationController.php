@@ -1,0 +1,110 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Installation;
+use App\Models\Threshold;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+
+class InstallationController extends Controller
+{
+    public function store(Request $request): JsonResponse
+    {
+        $data = $request->validate(['platform' => ['required', 'in:ios,android']]);
+
+        $secret = bin2hex(random_bytes(32));
+        $installation = Installation::create([
+            'platform' => $data['platform'],
+            'secret_hash' => hash('sha256', $secret),
+            'last_seen_at' => now(),
+        ]);
+
+        return response()->json(['installation_id' => $installation->id, 'segreto' => $secret], 201);
+    }
+
+    public function pushToken(Request $request): Response
+    {
+        $data = $request->validate([
+            'push_token' => ['required', 'string', 'max:255', 'regex:/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/'],
+        ]);
+
+        $request->attributes->get('installation')->update(['push_token' => $data['push_token']]);
+
+        return response()->noContent();
+    }
+
+    public function showThresholds(Request $request): JsonResponse
+    {
+        return response()->json($this->payload($request->attributes->get('installation')));
+    }
+
+    public function updateThresholds(Request $request): JsonResponse
+    {
+        $rule = function (string $attribute, mixed $value, \Closure $fail): void {
+            if ($value === null) {
+                return;
+            }
+            if (! is_numeric($value) || $value < 10 || $value > 1000 || ((int) round($value * 100)) % 50 !== 0) {
+                $fail('Soglia non valida: da 10 a 1000 €/g, a multipli di 0,50.');
+            }
+        };
+
+        $data = Validator::make($request->all(), [
+            'min_eur_g' => ['present', 'nullable', $rule],
+            'max_eur_g' => ['present', 'nullable', $rule],
+        ])->after(function ($validator) use ($request) {
+            $min = $request->input('min_eur_g');
+            $max = $request->input('max_eur_g');
+            if (! $validator->errors()->any() && $min !== null && $max !== null && (float) $min >= (float) $max) {
+                $validator->errors()->add('min_eur_g', 'La soglia minima deve essere inferiore alla massima.');
+            }
+        })->validate();
+
+        $installation = $request->attributes->get('installation');
+
+        DB::transaction(function () use ($installation, $data) {
+            foreach (['min' => $data['min_eur_g'], 'max' => $data['max_eur_g']] as $kind => $value) {
+                $current = $installation->thresholds()->where('kind', $kind)->first();
+
+                if ($value === null) {
+                    $current?->delete();
+
+                    continue;
+                }
+
+                $cents = (int) round($value * 100);
+
+                if ($current === null) {
+                    $installation->thresholds()->create(['kind' => $kind, 'price_eur_g' => $cents / 100]);
+                } elseif ((int) round((float) $current->price_eur_g * 100) !== $cents) {
+                    $current->update(['price_eur_g' => $cents / 100, 'active' => true, 'triggered_at' => null]);
+                }
+            }
+        });
+
+        return response()->json($this->payload($installation));
+    }
+
+    public function destroy(Request $request): Response
+    {
+        $request->attributes->get('installation')->delete();
+
+        return response()->noContent();
+    }
+
+    private function payload(Installation $installation): array
+    {
+        $rows = $installation->thresholds()->get()->keyBy('kind');
+        $format = fn (?Threshold $t) => $t === null ? null : [
+            'eur_g' => (float) $t->price_eur_g,
+            'attiva' => $t->active,
+            'scattata_il' => $t->triggered_at?->utc()->format('Y-m-d\TH:i:s\Z'),
+        ];
+
+        return ['min' => $format($rows->get('min')), 'max' => $format($rows->get('max'))];
+    }
+}

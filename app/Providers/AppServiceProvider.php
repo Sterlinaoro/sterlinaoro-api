@@ -28,5 +28,8 @@ class AppServiceProvider extends ServiceProvider
             Limit::perHour(5)->by('email:'.LoginCodeService::normalize($request->input('email'))),
             Limit::perHour(20)->by('ip:'.$request->ip()),
         ]);
+
+        // Creazione di installazioni anonime: 10 all'ora per IP.
+        RateLimiter::for('installations', fn (Request $request) => Limit::perHour(10)->by('ip:'.$request->ip()));
     }
 }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\AuthInstallation;
 use App\Http\Middleware\RejectPortfolioFields;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
@@ -16,7 +17,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->alias(['reject.portfolio' => RejectPortfolioFields::class]);
+        $middleware->alias([
+            'reject.portfolio' => RejectPortfolioFields::class,
+            'auth.installation' => AuthInstallation::class,
+        ]);
         $middleware->appendToGroup('api', RejectPortfolioFields::class);
         $middleware->append(SecurityHeaders::class);
     })

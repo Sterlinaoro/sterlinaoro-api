@@ -1,0 +1,184 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Installation;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class InstallationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function register(): array
+    {
+        $r = $this->postJson('/v1/installations', ['platform' => 'ios'])->assertCreated();
+
+        return [$r->json('installation_id'), $r->json('segreto')];
+    }
+
+    private function auth(string $id, string $secret): array
+    {
+        return ['Authorization' => "Installation $id:$secret"];
+    }
+
+    public function test_create_returns_secret_once_and_stores_hash(): void
+    {
+        [$id, $secret] = $this->register();
+
+        $this->assertMatchesRegularExpression('/^[0-9A-HJKMNP-TV-Z]{26}$/i', $id);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $secret);
+        $row = DB::table('installations')->where('id', $id)->first();
+        $this->assertSame(hash('sha256', $secret), $row->secret_hash);
+        $this->assertNotSame($secret, $row->secret_hash);
+        $this->assertNotNull(Installation::findByCredential($id, $secret));
+        $this->assertNull(Installation::findByCredential($id, str_repeat('a', 64)));
+    }
+
+    public function test_platform_is_validated(): void
+    {
+        $this->postJson('/v1/installations', ['platform' => 'windows'])->assertStatus(422);
+        $this->postJson('/v1/installations', [])->assertStatus(422);
+    }
+
+    public function test_invalid_credentials_are_rejected(): void
+    {
+        [$id, $secret] = $this->register();
+        $body = ['error' => 'installazione_non_valida'];
+
+        $this->getJson('/v1/installation/thresholds')->assertStatus(401)->assertExactJson($body);
+        $this->getJson('/v1/installation/thresholds', $this->auth($id, str_repeat('0', 64)))->assertStatus(401)->assertExactJson($body);
+        $this->getJson('/v1/installation/thresholds', $this->auth('01HZZZZZZZZZZZZZZZZZZZZZZZ', $secret))->assertStatus(401);
+        $this->getJson('/v1/installation/thresholds', ['Authorization' => "Installation $id$secret"])->assertStatus(401);
+        $this->getJson('/v1/installation/thresholds', ['Authorization' => "Installation $id:short"])->assertStatus(401);
+        $this->getJson('/v1/installation/thresholds', $this->auth($id, $secret))->assertOk();
+    }
+
+    public function test_creation_is_rate_limited(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson('/v1/installations', ['platform' => 'android'])->assertCreated();
+        }
+        $this->postJson('/v1/installations', ['platform' => 'android'])->assertStatus(429);
+    }
+
+    public function test_thresholds_must_be_multiples_of_050_and_in_range(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+
+        $put = fn ($v) => $this->putJson('/v1/installation/thresholds', ['min_eur_g' => $v, 'max_eur_g' => null], $h);
+
+        $put(95.30)->assertStatus(422);
+        $put(5)->assertStatus(422);
+        $put(1500)->assertStatus(422);
+        $put('abc')->assertStatus(422);
+        $put(95.50)->assertOk()->assertExactJson([
+            'min' => ['eur_g' => 95.5, 'attiva' => true, 'scattata_il' => null],
+            'max' => null,
+        ]);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 95.5], $h)->assertStatus(422);
+    }
+
+    public function test_min_must_be_lower_than_max(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 100, 'max_eur_g' => 100], $h)->assertStatus(422);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 110, 'max_eur_g' => 100], $h)->assertStatus(422);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 100, 'max_eur_g' => 100.5], $h)->assertOk();
+    }
+
+    public function test_changing_a_threshold_reactivates_it(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 120], $h)->assertOk();
+        DB::table('thresholds')->where('installation_id', $id)->update(['active' => false, 'triggered_at' => now()]);
+
+        // valore invariato: resta scattata; valore cambiato: torna attiva
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 130], $h)->assertOk();
+        $min = DB::table('thresholds')->where('installation_id', $id)->where('kind', 'min')->first();
+        $max = DB::table('thresholds')->where('installation_id', $id)->where('kind', 'max')->first();
+        $this->assertEquals(0, $min->active);
+        $this->assertNotNull($min->triggered_at);
+        $this->assertEquals(1, $max->active);
+        $this->assertNull($max->triggered_at);
+
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 91, 'max_eur_g' => 130], $h)->assertOk()
+            ->assertJsonPath('min', ['eur_g' => 91, 'attiva' => true, 'scattata_il' => null]);
+    }
+
+    public function test_triggered_at_is_serialized_as_utc_iso(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => null], $h)->assertOk();
+        DB::table('thresholds')->where('installation_id', $id)->update(['active' => false, 'triggered_at' => '2026-11-20 10:30:00']);
+
+        $this->getJson('/v1/installation/thresholds', $h)->assertOk()
+            ->assertJsonPath('min', ['eur_g' => 90, 'attiva' => false, 'scattata_il' => '2026-11-20T10:30:00Z']);
+    }
+
+    public function test_null_removes_threshold(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 120], $h)->assertOk();
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => null, 'max_eur_g' => 120], $h)->assertOk()
+            ->assertJsonPath('min', null)
+            ->assertJsonPath('max.eur_g', 120);
+        $this->assertSame(1, DB::table('thresholds')->count());
+        $this->getJson('/v1/installation/thresholds', $h)->assertJsonPath('min', null);
+    }
+
+    public function test_push_token_validation_and_storage(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+
+        $this->putJson('/v1/installation/push-token', ['push_token' => 'nope'], $h)->assertStatus(422);
+        $this->putJson('/v1/installation/push-token', ['push_token' => 'ExponentPushToken[abc_-123]'], $h)->assertNoContent();
+        $this->assertSame('ExponentPushToken[abc_-123]', DB::table('installations')->where('id', $id)->value('push_token'));
+        $this->putJson('/v1/installation/push-token', ['push_token' => 'ExpoPushToken[xyz]'], $h)->assertNoContent();
+    }
+
+    public function test_delete_installation_cascades_thresholds(): void
+    {
+        [$id, $secret] = $this->register();
+        $h = $this->auth($id, $secret);
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 120], $h)->assertOk();
+
+        $this->deleteJson('/v1/installation', [], $h)->assertNoContent();
+        $this->assertSame(0, DB::table('installations')->count());
+        $this->assertSame(0, DB::table('thresholds')->count());
+        $this->getJson('/v1/installation/thresholds', $h)->assertStatus(401);
+    }
+
+    public function test_last_seen_is_updated(): void
+    {
+        [$id, $secret] = $this->register();
+        DB::table('installations')->where('id', $id)->update(['last_seen_at' => now()->subDays(5)]);
+        $this->getJson('/v1/installation/thresholds', $this->auth($id, $secret))->assertOk();
+        $this->assertTrue(Installation::find($id)->last_seen_at->gt(now()->subMinute()));
+    }
+
+    public function test_prune_deletes_installations_idle_180_days(): void
+    {
+        $mk = fn (int $days) => Installation::create([
+            'platform' => 'ios', 'secret_hash' => hash('sha256', (string) $days), 'last_seen_at' => now()->subDays($days),
+        ])->id;
+        $old = $mk(181);
+        $recent = $mk(179);
+        $nullSeen = Installation::create(['platform' => 'ios', 'secret_hash' => 'x', 'last_seen_at' => null]);
+        DB::table('installations')->where('id', $nullSeen->id)->update(['created_at' => now()->subDays(200)]);
+
+        $this->artisan('installations:prune')->assertSuccessful();
+
+        $this->assertNull(Installation::find($old));
+        $this->assertNotNull(Installation::find($recent));
+        $this->assertNull(Installation::find($nullSeen->id));
+    }
+}
