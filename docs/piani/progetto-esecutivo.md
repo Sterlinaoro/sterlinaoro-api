@@ -180,11 +180,17 @@ Fasi decise da Enzo: **A** (solo telefono) nella versione 1, **B** (copia cifrat
 | `users` | id, email, data di creazione, ultimo accesso, data di accettazione dell'informativa e dei termini | Nessun nome né telefono nell'account |
 | `login_codes` | email, codice in forma di hash, scadenza (10 min), tentativi | Cancellati alla scadenza |
 | `personal_access_tokens` | token di accesso all'account (Laravel Sanctum, in forma di hash) | Revocabili |
-| `installations` | id casuale, segreto dell'installazione in forma di hash, codice push Expo, piattaforma, data di creazione, ultimo contatto | **Nessun legame con `users`**. Si cancellano dall'app, all'uscita dall'account o dopo 180 giorni senza contatti |
-| `thresholds` | installation_id, tipo (min o max), **prezzo €/g arrotondato**, attiva, data di scatto | Nessun importo in euro, nessun legame con l'email |
+| `installations` | id casuale (32 esadecimali), segreto dell'installazione in forma di hash, codice push Expo, piattaforma, **giorno** dell'ultimo contatto | **Nessun legame con `users`**, nessuna data di creazione né orario (correzione del 28/11, vedi sotto). Si cancellano dall'app, all'uscita dall'account o dopo 180 giorni senza contatti |
+| `thresholds` | installation_id + tipo (min o max) come chiave, **prezzo €/g arrotondato**, attiva, data di scatto | Nessun importo in euro, nessun legame con l'email, nessuna data di creazione o modifica |
 
 Le tabelle `installations` e `thresholds` non hanno colonne verso `users`, e nessuna richiesta porta insieme le due
 credenziali (§6.3). Chi legge il database vede soglie anonime, non chi le ha impostate.
+
+*Correzione del 28/11 (revisione finale del Piano 1, decisione di Claude R24):* gli orari al secondo, cioè l'ULID
+dell'installazione, `created_at` e `updated_at`, e l'ultimo contatto preciso, si potevano confrontare con gli orari
+dell'account (creazione dell'utente, uso del token) e ricostruire chi ha impostato quali soglie. Per questo
+l'identificativo è casuale, le due tabelle non hanno date di creazione o modifica, e dell'ultimo contatto si tiene
+solo il giorno.
 | `prices` | data e ora, prezzo €/g e €/oz copiati dal sito | Per il controllo delle soglie |
 | `quote_requests` | id, user_id, data, stato (lead creato o no), id del lead Zoho | **Nessun contenuto** della richiesta. *Correzione del 28/11, durante il piano:* come per i moduli del sito, il lead si crea subito; se Zoho non risponde, l'email interna parte con «LEAD NON IN ZOHO» e i dati per l'inserimento a mano. Niente nuovi tentativi automatici, che rischierebbero doppioni |
 

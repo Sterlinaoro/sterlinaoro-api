@@ -407,7 +407,9 @@ moneta da **8 fiorini**. Oggi nome e `grams_fine` sono quelli degli 8 fiorini; p
   - `PricePoint` (readonly: `CarbonImmutable $at`, `float $eurOz`, `float $eurG`);
   - `WordPressPriceClient::latest(): ?PricePoint`, che legge
     `GET {wp_base_url}/wp-json/gold-prices/v1/latest/eur` → `{"success":true,"results":{"time":"2026-11-28 14:41:07","eur":"3341.72"}}`.
-    L'ora è UTC. In caso di errore restituisce null;
+    ~~L'ora è UTC.~~ **Correzione del 28/11 (revisione finale):** l'ora è quella italiana (Europe/Rome), perché il tema
+    salva `current_time('mysql')`. Il servizio la converte in UTC (`STO_WP_TIMEZONE`, predefinito Europe/Rome) e
+    rifiuta gli orari futuri. In caso di errore restituisce null;
   - `WordPressPriceClient::history(string $period): array<PricePoint>`, da `/minute/eur/{period}`, con
     `results: [["2026-11-28 14:41:07", 3341.72], …]`;
   - `PriceHistory::downsample(array $points, int $max = 300): array`;
