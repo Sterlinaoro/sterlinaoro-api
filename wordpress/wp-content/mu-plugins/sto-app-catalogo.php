@@ -68,7 +68,9 @@ add_action( 'rest_api_init', function () {
 			$ok   = defined( 'STO_APP_CATALOG_KEY' ) && STO_APP_CATALOG_KEY !== '' && $data !== ''
 				&& hash_equals( (string) STO_APP_CATALOG_KEY, $data );
 			if ( ! $ok ) {
-				return new WP_REST_Response( array( 'error' => 'chiave_non_valida' ), 401 );
+				$err = new WP_REST_Response( array( 'error' => 'chiave_non_valida' ), 401 );
+				$err->header( 'Cache-Control', 'no-store' ); // nessuna cache intermedia conservi il rifiuto
+				return $err;
 			}
 			$cat = get_option( 'sterlinaoro_catalog_coins', array() );
 			$res = new WP_REST_Response( sto_app_catalogo_payload( is_array( $cat ) ? $cat : array() ), 200 );

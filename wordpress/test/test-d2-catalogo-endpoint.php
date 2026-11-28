@@ -27,7 +27,10 @@ $r = $chiamata( null );
 t( 'senza chiave: 401', $r->get_status() === 401 );
 $d = $r->get_data();
 t( 'senza chiave: chiave_non_valida', is_array( $d ) && ( $d['error'] ?? '' ) === 'chiave_non_valida' );
-t( 'chiave sbagliata: 401', $chiamata( 'sbagliata' )->get_status() === 401 );
+t( 'senza chiave: Cache-Control no-store', ( $r->get_headers()['Cache-Control'] ?? '' ) === 'no-store' );
+$r = $chiamata( 'sbagliata' );
+t( 'chiave sbagliata: 401', $r->get_status() === 401 );
+t( 'chiave sbagliata: Cache-Control no-store', ( $r->get_headers()['Cache-Control'] ?? '' ) === 'no-store' );
 
 t( 'costante definita', defined( 'STO_APP_CATALOG_KEY' ) && STO_APP_CATALOG_KEY !== '' );
 $r = $chiamata( defined( 'STO_APP_CATALOG_KEY' ) ? STO_APP_CATALOG_KEY : 'x' );
