@@ -3,15 +3,15 @@
 namespace Tests\Feature;
 
 use App\Alerts\ThresholdChecker;
-use ArrayObject;
-use Carbon\CarbonImmutable;
 use App\Models\Installation;
 use App\Models\Threshold;
+use ArrayObject;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Log\Events\MessageLogged;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -213,8 +213,9 @@ class ThresholdCheckerTest extends TestCase
         config(['sterlinaoro.wp_base_url' => 'https://wp.test']);
         $this->travelTo(CarbonImmutable::parse('2026-11-28 18:00:00', 'UTC'));
         Http::fake(['wp.test/*' => Http::response(['success' => true, 'results' => ['time' => '2026-11-28 14:41:07', 'eur' => '3341.72', 'eur_usd' => 1.0934]])]);
-        $calls = new ArrayObject();
-        $this->app->bind(ThresholdChecker::class, fn () => new class($calls) extends ThresholdChecker {
+        $calls = new ArrayObject;
+        $this->app->bind(ThresholdChecker::class, fn () => new class($calls) extends ThresholdChecker
+        {
             public function __construct(private ArrayObject $calls) {}
 
             public function run(float $eurG): int
@@ -346,7 +347,7 @@ class ThresholdCheckerTest extends TestCase
 
     private function captureLogs(): ArrayObject
     {
-        $logs = new ArrayObject();
+        $logs = new ArrayObject;
         Event::listen(MessageLogged::class, fn (MessageLogged $e) => $logs->append($e->message));
 
         return $logs;

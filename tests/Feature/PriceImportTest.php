@@ -11,6 +11,7 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class PriceImportTest extends TestCase
@@ -140,7 +141,7 @@ class PriceImportTest extends TestCase
     }
 
     /** @dataProvider invalidPayloads */
-    #[\PHPUnit\Framework\Attributes\DataProvider('invalidPayloads')]
+    #[DataProvider('invalidPayloads')]
     public function test_invalid_payload_is_ignored_with_single_warning(array $payload): void
     {
         Http::fake([self::URL => Http::response($payload)]);
@@ -156,8 +157,9 @@ class PriceImportTest extends TestCase
 
     private function fakeChecker(): ArrayObject
     {
-        $calls = new ArrayObject();
-        $this->app->bind(ThresholdChecker::class, fn () => new class($calls) extends ThresholdChecker {
+        $calls = new ArrayObject;
+        $this->app->bind(ThresholdChecker::class, fn () => new class($calls) extends ThresholdChecker
+        {
             public function __construct(private ArrayObject $calls) {}
 
             public function run(float $eurG): int
@@ -173,7 +175,7 @@ class PriceImportTest extends TestCase
 
     private function captureWarnings(): ArrayObject
     {
-        $logs = new ArrayObject();
+        $logs = new ArrayObject;
         Event::listen(MessageLogged::class, function (MessageLogged $e) use ($logs) {
             if ($e->level === 'warning') {
                 $logs->append($e->message);

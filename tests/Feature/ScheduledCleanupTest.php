@@ -7,6 +7,7 @@ use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ScheduledCleanupTest extends TestCase
@@ -52,7 +53,7 @@ class ScheduledCleanupTest extends TestCase
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('scheduledCommands')]
+    #[DataProvider('scheduledCommands')]
     public function test_command_is_scheduled_with_a_10_minute_overlap_lock(string $command, string $expression): void
     {
         $event = collect(app(Schedule::class)->events())
