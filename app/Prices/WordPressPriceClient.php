@@ -10,6 +10,8 @@ use Throwable;
 
 class WordPressPriceClient
 {
+    private const FUTURE_TOLERANCE_MINUTES = 5;
+
     public function latest(): ?PricePoint
     {
         $json = $this->get('/wp-json/gold-prices/v1/latest/eur');
@@ -71,14 +73,21 @@ class WordPressPriceClient
         return Http::timeout(10)->withHeaders(['User-Agent' => 'sterlinaoro-api/1.0'])->acceptJson();
     }
 
+    /**
+     * WordPress salva l'ora locale del sito (current_time('mysql'), fuso sterlinaoro.wp_timezone), non UTC:
+     * qui si converte in UTC. Scartati valori non finiti o non positivi e orari oltre 5 minuti nel futuro.
+     */
     private function point(mixed $time, mixed $eur): ?PricePoint
     {
-        if (! is_string($time) || ! is_numeric($eur) || (float) $eur <= 0) {
+        if (! is_string($time) || ! is_numeric($eur) || ! is_finite((float) $eur) || (float) $eur <= 0) {
             return null;
         }
         try {
-            $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $time, 'UTC');
+            $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $time, (string) config('sterlinaoro.wp_timezone'))->utc();
         } catch (Throwable) {
+            return null;
+        }
+        if ($at->gt(CarbonImmutable::now('UTC')->addMinutes(self::FUTURE_TOLERANCE_MINUTES))) {
             return null;
         }
 

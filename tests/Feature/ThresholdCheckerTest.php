@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Alerts\ThresholdChecker;
 use ArrayObject;
+use Carbon\CarbonImmutable;
 use App\Models\Installation;
 use App\Models\Threshold;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -151,6 +152,7 @@ class ThresholdCheckerTest extends TestCase
     public function test_import_runs_threshold_check_only_for_new_price(): void
     {
         config(['sterlinaoro.wp_base_url' => 'https://wp.test']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-28 18:00:00', 'UTC'));
         Http::fake(['wp.test/*' => Http::response(['success' => true, 'results' => ['time' => '2026-11-28 14:41:07', 'eur' => '3341.72', 'eur_usd' => 1.0934]])]);
         $calls = new ArrayObject();
         $this->app->bind(ThresholdChecker::class, fn () => new class($calls) extends ThresholdChecker {

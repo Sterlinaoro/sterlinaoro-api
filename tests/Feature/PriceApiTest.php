@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Price;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -18,6 +19,8 @@ class PriceApiTest extends TestCase
         parent::setUp();
         config(['sterlinaoro.wp_base_url' => 'https://wp.test']);
         Cache::flush();
+        // Gli orari di WordPress sono ora di Roma (CET, UTC+1): qui sono tutti nel passato.
+        $this->travelTo(CarbonImmutable::parse('2026-11-28 18:00:00', 'UTC'));
     }
 
     private function token(): string
@@ -67,8 +70,8 @@ class PriceApiTest extends TestCase
         $this->withToken($this->token())->getJson('/v1/prices/history?period=1w')
             ->assertOk()
             ->assertExactJson(['period' => '1w', 'punti' => [
-                ['2026-11-21T14:40:00Z', 100.0],
-                ['2026-11-21T14:42:00Z', 100.0],
+                ['2026-11-21T13:40:00Z', 100.0],
+                ['2026-11-21T13:42:00Z', 100.0],
             ]]);
         Http::assertSent(fn ($r) => str_contains($r->url(), '/wp-json/gold-prices/v1/minute/eur/1w'));
     }
@@ -100,14 +103,16 @@ class PriceApiTest extends TestCase
             ['2026-11-21 14:41:00', 0],
             ['2026-11-21 14:41:30', -5],
             ['2026-11-21 14:42:00', 'abc'],
+            ['2026-11-21 14:43:00', '1e999'],
             ['2026-11-21 14:44:00', '6220.70'],
+            ['2026-11-29 09:00:00', 3110.35],
         ]])]);
 
         $this->withToken($this->token())->getJson('/v1/prices/history?period=1w')
             ->assertOk()
             ->assertExactJson(['period' => '1w', 'punti' => [
-                ['2026-11-21T14:40:00Z', 100.0],
-                ['2026-11-21T14:44:00Z', 200.0],
+                ['2026-11-21T13:40:00Z', 100.0],
+                ['2026-11-21T13:44:00Z', 200.0],
             ]]);
     }
 

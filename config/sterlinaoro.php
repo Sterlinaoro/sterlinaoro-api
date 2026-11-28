@@ -3,6 +3,8 @@
 return [
     'wp_base_url' => env('STO_WP_BASE_URL'),
     'wp_catalog_key' => env('STO_WP_CATALOG_KEY'),
+    // Fuso dell'ora con cui WordPress salva i prezzi (current_time('mysql') = ora locale del sito).
+    'wp_timezone' => env('STO_WP_TIMEZONE') ?: 'Europe/Rome',
 
     'zoho' => [
         'client_id' => env('STO_ZOHO_CLIENT_ID'),
