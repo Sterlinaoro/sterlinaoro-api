@@ -6,6 +6,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InstallationController;
 use App\Http\Controllers\PriceController;
+use App\Http\Controllers\QuoteRequestController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -33,5 +34,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/prices/history', [PriceController::class, 'history']);
 
         Route::get('/catalog', [CatalogController::class, 'show'])->name('catalog.show');
+
+        // Unica rotta che può ricevere dati di portafoglio (esente da reject.portfolio).
+        Route::post('/quote-requests', [QuoteRequestController::class, 'store'])
+            ->middleware('throttle:quotes')->name('quote-requests.store');
     });
 });

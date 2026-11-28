@@ -31,5 +31,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Creazione di installazioni anonime: 10 all'ora per IP.
         RateLimiter::for('installations', fn (Request $request) => Limit::perHour(10)->by('ip:'.$request->ip()));
+
+        // Richieste di quotazione: 5 all'ora per utente.
+        RateLimiter::for('quotes', fn (Request $request) => Limit::perHour(5)->by('user:'.$request->user()?->id));
     }
 }

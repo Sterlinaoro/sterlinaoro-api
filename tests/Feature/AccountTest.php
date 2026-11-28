@@ -55,9 +55,9 @@ class AccountTest extends TestCase
         $user->createToken('app');
         $token = $user->createToken('app')->plainTextToken;
         $other->createToken('app');
-        $user->quoteRequests()->create(['created_at' => now()]);
-        $user->quoteRequests()->create(['created_at' => now()]);
-        $other->quoteRequests()->create(['created_at' => now()]);
+        $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
+        $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
+        $other->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
 
         $this->withToken($token)->deleteJson('/v1/account')->assertNoContent();
 
