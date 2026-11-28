@@ -2,6 +2,7 @@
 
 namespace App\Alerts;
 
+use App\Models\Installation;
 use App\Models\Threshold;
 use App\Push\ExpoPushClient;
 use App\Push\PushUnavailableException;
@@ -38,6 +39,8 @@ class ThresholdChecker
         $triggered = Threshold::query()
             ->where('active', true)
             ->with('installation')
+            ->orderBy('installation_id')
+            ->orderBy('kind')
             ->get()
             ->filter(fn (Threshold $t) => $t->kind === 'max'
                 ? $price >= self::cents((float) $t->price_eur_g)
@@ -99,7 +102,11 @@ class ThresholdChecker
             return 1;
         }
         if ($status === 'error' && $error === 'DeviceNotRegistered') {
-            $threshold->installation->update(['push_token' => null]);
+            // Solo se il codice è ancora quello appena rifiutato (nel frattempo l'app può averne inviato uno nuovo).
+            Installation::query()
+                ->whereKey($threshold->installation_id)
+                ->where('push_token', $threshold->installation->push_token)
+                ->update(['push_token' => null]);
             $this->markTriggered($threshold);
 
             return 1;
@@ -113,9 +120,17 @@ class ThresholdChecker
         return 0;
     }
 
+    /**
+     * Chiave composta: aggiornamento per query su installation_id + kind, e solo se nel frattempo l'utente non ha
+     * cambiato il valore della soglia (una soglia nuova resta attiva).
+     */
     private function markTriggered(Threshold $threshold): void
     {
-        $threshold->update(['active' => false, 'triggered_at' => now()]);
+        Threshold::query()
+            ->where('installation_id', $threshold->installation_id)
+            ->where('kind', $threshold->kind)
+            ->where('price_eur_g', $threshold->price_eur_g)
+            ->update(['active' => false, 'triggered_at' => now()]);
     }
 
     private static function cents(float $value): int

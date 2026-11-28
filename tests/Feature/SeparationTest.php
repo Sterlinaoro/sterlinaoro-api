@@ -23,6 +23,34 @@ class SeparationTest extends TestCase
         }
     }
 
+    public function test_installation_tables_have_no_foreign_key_to_users(): void
+    {
+        $this->assertSame([], Schema::getForeignKeys('installations'));
+
+        $fks = Schema::getForeignKeys('thresholds');
+        $this->assertCount(1, $fks);
+        $this->assertSame('installations', $fks[0]['foreign_table']);
+        $this->assertSame(['installation_id'], $fks[0]['columns']);
+    }
+
+    public function test_installation_tables_store_no_times_linkable_to_accounts(): void
+    {
+        foreach (['installations', 'thresholds'] as $table) {
+            $this->assertFalse(Schema::hasColumn($table, 'created_at'), "$table.created_at");
+            $this->assertFalse(Schema::hasColumn($table, 'updated_at'), "$table.updated_at");
+        }
+        // Elenco chiuso: una colonna nuova va valutata per la separazione prima di aggiornare il test.
+        $this->assertEqualsCanonicalizing(
+            ['id', 'secret_hash', 'push_token', 'platform', 'last_seen_on'],
+            Schema::getColumnListing('installations')
+        );
+        $this->assertEqualsCanonicalizing(
+            ['installation_id', 'kind', 'price_eur_g', 'active', 'triggered_at'],
+            Schema::getColumnListing('thresholds')
+        );
+        $this->assertSame('date', Schema::getColumnType('installations', 'last_seen_on'));
+    }
+
     public function test_bearer_token_rejected_on_installation_routes(): void
     {
         $token = User::factory()->create()->createToken('app')->plainTextToken;

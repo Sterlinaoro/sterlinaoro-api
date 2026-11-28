@@ -10,7 +10,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Autentica l'installazione anonima con `Authorization: Installation <id>:<segreto>`.
  * Non tocca la guardia degli account e non autentica alcun utente Sanctum.
- * last_seen_at si aggiorna al massimo una volta al minuto.
+ * last_seen_on (solo la data) si aggiorna al massimo una volta al giorno.
  */
 class AuthInstallation
 {
@@ -22,8 +22,9 @@ class AuthInstallation
             return response()->json(['error' => 'installazione_non_valida'], 401);
         }
 
-        if ($installation->last_seen_at === null || $installation->last_seen_at->lt(now()->subMinute())) {
-            $installation->forceFill(['last_seen_at' => now()])->saveQuietly();
+        $today = Installation::today();
+        if ($installation->last_seen_on !== $today) {
+            $installation->forceFill(['last_seen_on' => $today])->saveQuietly();
         }
 
         $request->attributes->set('installation', $installation);
@@ -33,7 +34,7 @@ class AuthInstallation
 
     private function resolve(string $header): ?Installation
     {
-        if (! preg_match('/^Installation ([0-9A-Za-z]{26}):([0-9a-f]{64})$/', $header, $m)) {
+        if (! preg_match('/^Installation ([0-9a-f]{32}):([0-9a-f]{64})\z/', $header, $m)) {
             return null;
         }
 

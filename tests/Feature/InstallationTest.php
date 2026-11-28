@@ -27,9 +27,11 @@ class InstallationTest extends TestCase
     {
         [$id, $secret] = $this->register();
 
-        $this->assertMatchesRegularExpression('/^[0-9A-HJKMNP-TV-Z]{26}$/i', $id);
+        // id casuale (non un ULID, che conterrebbe l'ora di creazione)
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $id);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $secret);
         $row = DB::table('installations')->where('id', $id)->first();
+        $this->assertSame(now('UTC')->toDateString(), $row->last_seen_on);
         $this->assertSame(hash('sha256', $secret), $row->secret_hash);
         $this->assertNotSame($secret, $row->secret_hash);
         $this->assertNotNull(Installation::findByCredential($id, $secret));
@@ -49,6 +51,8 @@ class InstallationTest extends TestCase
 
         $this->getJson('/v1/installation/thresholds')->assertStatus(401)->assertExactJson($body);
         $this->getJson('/v1/installation/thresholds', $this->auth($id, str_repeat('0', 64)))->assertStatus(401)->assertExactJson($body);
+        $this->getJson('/v1/installation/thresholds', $this->auth(str_repeat('0', 32), $secret))->assertStatus(401);
+        $this->getJson('/v1/installation/thresholds', $this->auth(strtoupper($id), $secret))->assertStatus(401);
         $this->getJson('/v1/installation/thresholds', $this->auth('01HZZZZZZZZZZZZZZZZZZZZZZZ', $secret))->assertStatus(401);
         $this->getJson('/v1/installation/thresholds', ['Authorization' => "Installation $id$secret"])->assertStatus(401);
         $this->getJson('/v1/installation/thresholds', ['Authorization' => "Installation $id:short"])->assertStatus(401);
@@ -159,28 +163,69 @@ class InstallationTest extends TestCase
         $this->getJson('/v1/installation/thresholds', $h)->assertStatus(401);
     }
 
-    public function test_last_seen_is_updated(): void
+    public function test_last_seen_date_is_updated_when_the_day_changes(): void
     {
         [$id, $secret] = $this->register();
-        DB::table('installations')->where('id', $id)->update(['last_seen_at' => now()->subDays(5)]);
+        DB::table('installations')->where('id', $id)->update(['last_seen_on' => now('UTC')->subDays(5)->toDateString()]);
+
         $this->getJson('/v1/installation/thresholds', $this->auth($id, $secret))->assertOk();
-        $this->assertTrue(Installation::find($id)->last_seen_at->gt(now()->subMinute()));
+
+        $this->assertSame(now('UTC')->toDateString(), DB::table('installations')->where('id', $id)->value('last_seen_on'));
+    }
+
+    public function test_last_seen_date_is_not_rewritten_on_the_same_day(): void
+    {
+        [$id, $secret] = $this->register();
+        DB::enableQueryLog();
+
+        $this->getJson('/v1/installation/thresholds', $this->auth($id, $secret))->assertOk();
+
+        $writes = array_filter(DB::getQueryLog(), fn ($q) => str_starts_with(strtolower($q['query']), 'update'));
+        $this->assertSame([], array_values($writes));
+    }
+
+    public function test_concurrent_first_put_does_not_fail(): void
+    {
+        // Simula la PUT parallela arrivata prima: la soglia esiste già quando questa richiesta la inserisce.
+        [$id, $secret] = $this->register();
+        DB::table('thresholds')->insert(['installation_id' => $id, 'kind' => 'min', 'price_eur_g' => 80, 'active' => true]);
+
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 120], $this->auth($id, $secret))
+            ->assertOk()
+            ->assertJsonPath('min', ['eur_g' => 90, 'attiva' => true, 'scattata_il' => null])
+            ->assertJsonPath('max.eur_g', 120);
+        $this->assertSame(2, DB::table('thresholds')->where('installation_id', $id)->count());
+    }
+
+    public function test_thresholds_of_other_installations_are_untouched(): void
+    {
+        [$a, $sa] = $this->register();
+        [$b, $sb] = $this->register();
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 120], $this->auth($a, $sa))->assertOk();
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => 120], $this->auth($b, $sb))->assertOk();
+
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => null, 'max_eur_g' => 130], $this->auth($a, $sa))->assertOk();
+
+        $this->getJson('/v1/installation/thresholds', $this->auth($b, $sb))->assertExactJson([
+            'min' => ['eur_g' => 90, 'attiva' => true, 'scattata_il' => null],
+            'max' => ['eur_g' => 120, 'attiva' => true, 'scattata_il' => null],
+        ]);
     }
 
     public function test_prune_deletes_installations_idle_180_days(): void
     {
         $mk = fn (int $days) => Installation::create([
-            'platform' => 'ios', 'secret_hash' => hash('sha256', (string) $days), 'last_seen_at' => now()->subDays($days),
+            'platform' => 'ios', 'secret_hash' => hash('sha256', (string) $days),
+            'last_seen_on' => now('UTC')->subDays($days)->toDateString(),
         ])->id;
         $old = $mk(181);
         $recent = $mk(179);
-        $nullSeen = Installation::create(['platform' => 'ios', 'secret_hash' => 'x', 'last_seen_at' => null]);
-        DB::table('installations')->where('id', $nullSeen->id)->update(['created_at' => now()->subDays(200)]);
+        DB::table('thresholds')->insert(['installation_id' => $old, 'kind' => 'max', 'price_eur_g' => 120, 'active' => true]);
 
         $this->artisan('installations:prune')->assertSuccessful();
 
         $this->assertNull(Installation::find($old));
         $this->assertNotNull(Installation::find($recent));
-        $this->assertNull(Installation::find($nullSeen->id));
+        $this->assertSame(0, DB::table('thresholds')->count());
     }
 }

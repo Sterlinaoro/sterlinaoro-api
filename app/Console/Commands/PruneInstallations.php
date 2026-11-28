@@ -13,12 +13,10 @@ class PruneInstallations extends Command
 
     public function handle(): int
     {
-        $limit = now()->subDays(180);
+        // last_seen_on è una data (Y-m-d, UTC): il confronto tra stringhe segue l'ordine delle date.
+        $limit = now('UTC')->subDays(180)->toDateString();
 
-        $count = Installation::query()
-            ->where(fn ($q) => $q->where('last_seen_at', '<', $limit)
-                ->orWhere(fn ($q) => $q->whereNull('last_seen_at')->where('created_at', '<', $limit)))
-            ->delete();
+        $count = Installation::query()->where('last_seen_on', '<', $limit)->delete();
 
         $this->info("Installazioni cancellate: {$count}");
 

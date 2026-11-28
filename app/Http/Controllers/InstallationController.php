@@ -17,10 +17,10 @@ class InstallationController extends Controller
         $data = $request->validate(['platform' => ['required', 'in:ios,android']]);
 
         $secret = bin2hex(random_bytes(32));
+        // id casuale e last_seen_on (data di oggi) li assegna il modello.
         $installation = Installation::create([
             'platform' => $data['platform'],
             'secret_hash' => hash('sha256', $secret),
-            'last_seen_at' => now(),
         ]);
 
         return response()->json(['installation_id' => $installation->id, 'segreto' => $secret], 201);
@@ -66,23 +66,30 @@ class InstallationController extends Controller
 
         $installation = $request->attributes->get('installation');
 
+        // Chiave composta (installation_id, kind): solo query, mai save() sull'istanza. Prima l'inserimento, ignorato
+        // se la soglia esiste già (due PUT in parallelo non danno errore), poi l'aggiornamento solo se il valore è
+        // cambiato: una soglia già scattata con lo stesso valore resta scattata, con un valore nuovo torna attiva.
         DB::transaction(function () use ($installation, $data) {
             foreach (['min' => $data['min_eur_g'], 'max' => $data['max_eur_g']] as $kind => $value) {
-                $current = $installation->thresholds()->where('kind', $kind)->first();
+                $row = fn () => Threshold::query()->where('installation_id', $installation->id)->where('kind', $kind);
 
                 if ($value === null) {
-                    $current?->delete();
+                    $row()->delete();
 
                     continue;
                 }
 
-                $cents = (int) round($value * 100);
+                $price = number_format(((int) round($value * 100)) / 100, 2, '.', '');
 
-                if ($current === null) {
-                    $installation->thresholds()->create(['kind' => $kind, 'price_eur_g' => $cents / 100]);
-                } elseif ((int) round((float) $current->price_eur_g * 100) !== $cents) {
-                    $current->update(['price_eur_g' => $cents / 100, 'active' => true, 'triggered_at' => null]);
-                }
+                Threshold::query()->insertOrIgnore([
+                    'installation_id' => $installation->id,
+                    'kind' => $kind,
+                    'price_eur_g' => $price,
+                    'active' => true,
+                    'triggered_at' => null,
+                ]);
+                $row()->where('price_eur_g', '!=', $price)
+                    ->update(['price_eur_g' => $price, 'active' => true, 'triggered_at' => null]);
             }
         });
 

@@ -31,6 +31,12 @@ class ThresholdCheckerTest extends TestCase
         return Threshold::create(['installation_id' => $i->id, 'kind' => $kind, 'price_eur_g' => $price, 'active' => true]);
     }
 
+    /** Chiave composta: niente refresh() sull'istanza, si rilegge per installation_id + kind. */
+    private function reload(Threshold $t): Threshold
+    {
+        return Threshold::where('installation_id', $t->installation_id)->where('kind', $t->kind)->firstOrFail();
+    }
+
     private function run_(float $price): int
     {
         return app(ThresholdChecker::class)->run($price);
@@ -54,7 +60,7 @@ class ThresholdCheckerTest extends TestCase
                 && $m['data'] === ['tipo' => 'soglia', 'soglia' => 'max']
                 && $m['sound'] === 'default' && $m['priority'] === 'high' && $m['channelId'] === 'avvisi';
         });
-        $t->refresh();
+        $t = $this->reload($t);
         $this->assertFalse($t->active);
         $this->assertNotNull($t->triggered_at);
     }
@@ -69,7 +75,8 @@ class ThresholdCheckerTest extends TestCase
 
         Http::assertSent(fn (Request $r) => $r->data()[0]['body'] === 'Il tuo oro è sceso sotto la soglia minima che hai impostato. Apri l\'app per vedere il valore.'
             && $r->data()[0]['data']['soglia'] === 'min');
-        $this->assertFalse($t->refresh()->active);
+        $t = $this->reload($t);
+        $this->assertFalse($t->active);
     }
 
     public function test_price_between_thresholds_sends_nothing(): void
@@ -82,8 +89,58 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(0, $this->run_(105.00));
 
         Http::assertNothingSent();
-        $this->assertTrue($min->refresh()->active);
-        $this->assertTrue($max->refresh()->active);
+        $this->assertTrue($this->reload($min)->active);
+        $this->assertTrue($this->reload($max)->active);
+    }
+
+    public function test_only_the_triggered_kind_of_the_installation_is_marked(): void
+    {
+        Http::fake([self::EXPO => Http::response(['data' => [['status' => 'ok']]])]);
+        $i = $this->installation();
+        $other = $this->installation('ExponentPushToken[def]');
+        $min = $this->threshold($i, 'min', '100.00');
+        $max = $this->threshold($i, 'max', '110.00');
+        $otherMax = $this->threshold($other, 'max', '120.00');
+
+        $this->assertSame(1, $this->run_(111.00));
+
+        $this->assertFalse($this->reload($max)->active);
+        $this->assertTrue($this->reload($min)->active);
+        $this->assertTrue($this->reload($otherMax)->active);
+    }
+
+    public function test_threshold_changed_while_sending_stays_active(): void
+    {
+        $i = $this->installation();
+        $t = $this->threshold($i, 'max', '110.00');
+        // Durante l'invio l'utente sposta la soglia a 130 (PUT): la soglia nuova non deve risultare scattata.
+        Http::fake([self::EXPO => function () use ($i) {
+            Threshold::where('installation_id', $i->id)->where('kind', 'max')->update(['price_eur_g' => '130.00']);
+
+            return Http::response(['data' => [['status' => 'ok']]]);
+        }]);
+
+        $this->run_(111.00);
+
+        $t = $this->reload($t);
+        $this->assertTrue($t->active);
+        $this->assertSame('130.00', $t->price_eur_g);
+        $this->assertNull($t->triggered_at);
+    }
+
+    public function test_device_not_registered_keeps_a_token_changed_while_sending(): void
+    {
+        $i = $this->installation();
+        $this->threshold($i, 'max', '110.00');
+        Http::fake([self::EXPO => function () use ($i) {
+            Installation::whereKey($i->id)->update(['push_token' => 'ExponentPushToken[nuovo]']);
+
+            return Http::response(['data' => [['status' => 'error', 'details' => ['error' => 'DeviceNotRegistered']]]]);
+        }]);
+
+        $this->run_(111.00);
+
+        $this->assertSame('ExponentPushToken[nuovo]', $i->refresh()->push_token);
     }
 
     public function test_triggered_threshold_is_not_sent_twice(): void
@@ -106,7 +163,7 @@ class ThresholdCheckerTest extends TestCase
 
         $this->assertSame(0, $this->run_(111.00));
 
-        $t->refresh();
+        $t = $this->reload($t);
         $this->assertTrue($t->active);
         $this->assertNull($t->triggered_at);
     }
@@ -120,7 +177,8 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(1, $this->run_(111.00));
 
         $this->assertNull($i->refresh()->push_token);
-        $this->assertFalse($t->refresh()->active);
+        $t = $this->reload($t);
+        $this->assertFalse($t->active);
         $this->assertNotNull($t->triggered_at);
     }
 
@@ -132,7 +190,7 @@ class ThresholdCheckerTest extends TestCase
 
         $this->assertSame(0, $this->run_(111.00));
 
-        $this->assertTrue($t->refresh()->active);
+        $this->assertTrue($this->reload($t)->active);
         $this->assertNotNull($i->refresh()->push_token);
     }
 
@@ -145,7 +203,8 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(1, $this->run_(111.00));
 
         Http::assertNothingSent();
-        $this->assertFalse($t->refresh()->active);
+        $t = $this->reload($t);
+        $this->assertFalse($t->active);
         $this->assertNotNull($t->triggered_at);
     }
 
@@ -199,8 +258,8 @@ class ThresholdCheckerTest extends TestCase
             ->push(['data' => $tickets])
             ->push(['data' => $this->oks(1)])]);
         $list = $this->many(101);
-        $order = Threshold::orderBy('id')->get()->map(fn ($t) => $t->installation_id)->all();
-        // l'ordine dei messaggi segue l'ordine di lettura delle soglie (id crescente)
+        // l'ordine dei messaggi segue l'ordine di lettura delle soglie (installation_id, kind)
+        $order = Threshold::orderBy('installation_id')->orderBy('kind')->pluck('installation_id')->all();
         $cleared = $order[56];
 
         $this->assertSame(101, $this->run_(111.00));
