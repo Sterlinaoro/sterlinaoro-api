@@ -7,7 +7,9 @@ use ArrayObject;
 use App\Models\Installation;
 use App\Models\Threshold;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use IlluminateHttpClientConnectionException;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -238,11 +240,14 @@ class ThresholdCheckerTest extends TestCase
 
     public function test_connection_exception_keeps_threshold_active(): void
     {
+        $logs = $this->captureLogs();
         Http::fake([self::EXPO => fn () => throw new ConnectionException('boom')]);
         $this->many(1);
 
         $this->assertSame(0, $this->run_(111.00));
         $this->assertSame(1, Threshold::where('active', true)->count());
+        $this->assertContains('Expo Push non disponibile, soglie lasciate attive', $logs->getArrayCopy());
+        $this->assertNotContains('Controllo soglie interrotto', $logs->getArrayCopy());
     }
 
     public function test_ticket_count_mismatch_keeps_chunk_active(): void
@@ -276,5 +281,33 @@ class ThresholdCheckerTest extends TestCase
 
         $this->assertSame(0, $this->run_(111.00));
         $this->assertSame(1, Threshold::where('active', true)->count());
+    }
+
+    private function captureLogs(): ArrayObject
+    {
+        $logs = new ArrayObject();
+        Event::listen(MessageLogged::class, fn (MessageLogged $e) => $logs->append($e->message));
+
+        return $logs;
+    }
+
+    public function test_unexpected_throwable_is_caught_by_outer_catch(): void
+    {
+        $logs = $this->captureLogs();
+        $n = 0;
+        Http::fake([self::EXPO => function () use (&$n) {
+            if (++$n === 2) {
+                throw new \RuntimeException('inatteso');
+            }
+
+            return Http::response(['data' => $this->oks(100)]);
+        }]);
+        $this->many(101);
+
+        $this->assertSame(100, $this->run_(111.00));
+
+        $this->assertSame(1, Threshold::where('active', true)->count());
+        $this->assertSame(100, Threshold::where('active', false)->whereNotNull('triggered_at')->count());
+        $this->assertContains('Controllo soglie interrotto', $logs->getArrayCopy());
     }
 }
