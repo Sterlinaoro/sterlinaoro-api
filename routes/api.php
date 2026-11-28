@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InstallationController;
 use App\Http\Controllers\PriceController;
@@ -30,5 +31,7 @@ Route::prefix('v1')->group(function () {
 
         Route::get('/prices/latest', [PriceController::class, 'latest']);
         Route::get('/prices/history', [PriceController::class, 'history']);
+
+        Route::get('/catalog', [CatalogController::class, 'show'])->name('catalog.show');
     });
 });
