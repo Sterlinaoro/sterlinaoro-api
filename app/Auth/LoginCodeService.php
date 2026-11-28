@@ -42,8 +42,8 @@ class LoginCodeService
         try {
             Mail::to($email)->send(new LoginCodeMail($code));
         } catch (\Throwable $e) {
-            // Non rivelare nulla al chiamante: solo un log (le email vengono mascherate dal tap dei log).
-            Log::error('Invio del codice di accesso non riuscito: '.$e->getMessage());
+            // Non rivelare nulla al chiamante. Log fisso + classe: il messaggio puo contenere l'indirizzo.
+            Log::error('Invio del codice di accesso non riuscito', ['exception' => get_class($e)]);
         }
     }
 
@@ -66,14 +66,22 @@ class LoginCodeService
             return false;
         }
 
-        if (! hash_equals($row->code_hash, $this->hash($code))) {
-            DB::table('login_codes')->where('id', $row->id)->increment('attempts');
+        // Ogni tentativo consuma atomicamente un posto (UPDATE ... WHERE attempts < max):
+        // con richieste parallele il tetto di 5 non puo essere superato.
+        $claimed = DB::table('login_codes')
+            ->where('id', $row->id)
+            ->where('attempts', '<', self::MAX_ATTEMPTS)
+            ->increment('attempts');
 
+        if ($claimed === 0 || ! hash_equals($row->code_hash, $this->hash($code))) {
             return false;
         }
 
         if ($consume) {
             $this->consume($email);
+        } else {
+            // Controllo senza consumo (es. termini mancanti): il tentativo corretto non va contato.
+            DB::table('login_codes')->where('id', $row->id)->where('attempts', '>', 0)->decrement('attempts');
         }
 
         return true;

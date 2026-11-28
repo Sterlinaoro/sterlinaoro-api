@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Auth\LoginCodeService;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -37,7 +38,13 @@ class AuthController extends Controller
             if ($request->boolean('accetto_termini') !== true) {
                 return response()->json(['error' => 'termini_richiesti'], 422);
             }
-            $user = User::create(['email' => $email, 'terms_accepted_at' => now()]);
+            try {
+                $user = User::create(['email' => $email, 'terms_accepted_at' => now()]);
+            } catch (UniqueConstraintViolationException) {
+                // Verifica parallela per la stessa email: l'account l'ha creato l'altra richiesta.
+                $user = User::where('email', $email)->firstOrFail();
+                $nuovo = false;
+            }
         }
 
         $this->codes->consume($email);

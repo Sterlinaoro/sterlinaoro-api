@@ -6,6 +6,7 @@ use App\Mail\LoginCodeMail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
@@ -132,6 +133,31 @@ class AuthCodeTest extends TestCase
         $this->assertSame(hash_hmac('sha256', $code, config('app.key')), $row->code_hash);
         $this->assertSame('mario@example.it', $row->email);
         $this->assertStringNotContainsString($code, json_encode((array) $row));
+    }
+
+    public function test_mail_failure_still_202_and_logs_no_email(): void
+    {
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('smtp rejected mario@example.it'));
+        Log::shouldReceive('error')->once()->withArgs(function ($message, $context = []) {
+            return ! str_contains($message.json_encode($context), '@')
+                && ($context['exception'] ?? null) === \RuntimeException::class;
+        });
+
+        $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])
+            ->assertStatus(202)->assertExactJson(['stato' => 'inviato']);
+    }
+
+    public function test_correct_code_works_on_fifth_attempt_and_terms_retry_keeps_attempts(): void
+    {
+        $code = $this->requestCode();
+        $wrong = $code === '000000' ? '111111' : '000000';
+        for ($i = 0; $i < 4; $i++) {
+            $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $wrong])->assertStatus(422);
+        }
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code])
+            ->assertStatus(422)->assertExactJson(['error' => 'termini_richiesti']);
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code, 'accetto_termini' => true])
+            ->assertOk();
     }
 
     public function test_invalid_email_is_rejected(): void
