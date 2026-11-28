@@ -69,4 +69,32 @@ class PriceImportTest extends TestCase
 
         $this->assertSame(0, Price::count());
     }
+
+    /** @return array<string, array{0: array<string, mixed>}> */
+    public static function invalidPayloads(): array
+    {
+        $r = fn (array $over) => ['success' => true, 'results' => $over + ['time' => '2026-11-28 14:41:07', 'eur' => '3341.72']];
+
+        return [
+            'malformed time' => [$r(['time' => 'garbage'])],
+            'missing time' => [['success' => true, 'results' => ['eur' => '3341.72']]],
+            'success false' => [['success' => false] + $r([])],
+            'eur zero' => [$r(['eur' => '0'])],
+            'eur negative' => [$r(['eur' => '-5'])],
+            'eur non numeric' => [$r(['eur' => 'abc'])],
+        ];
+    }
+
+    /** @dataProvider invalidPayloads */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidPayloads')]
+    public function test_invalid_payload_is_ignored_with_single_warning(array $payload): void
+    {
+        Http::fake([self::URL => Http::response($payload)]);
+        Log::spy();
+
+        $this->artisan('prices:import')->assertSuccessful();
+
+        $this->assertSame(0, Price::count());
+        Log::shouldHaveReceived('warning')->withArgs(fn ($m) => str_contains($m, 'prezzo non valido'))->once();
+    }
 }

@@ -92,6 +92,36 @@ class PriceApiTest extends TestCase
             ->assertStatus(503)->assertExactJson(['error' => 'storico_non_disponibile']);
     }
 
+    public function test_history_skips_invalid_rows(): void
+    {
+        Http::fake(['wp.test/*' => Http::response(['success' => true, 'results' => [
+            ['2026-11-21 14:40:00', 3110.35],
+            ['garbage', 3110.35],
+            ['2026-11-21 14:41:00', 0],
+            ['2026-11-21 14:41:30', -5],
+            ['2026-11-21 14:42:00', 'abc'],
+            ['2026-11-21 14:44:00', '6220.70'],
+        ]])]);
+
+        $this->withToken($this->token())->getJson('/v1/prices/history?period=1w')
+            ->assertOk()
+            ->assertExactJson(['period' => '1w', 'punti' => [
+                ['2026-11-21T14:40:00Z', 100.0],
+                ['2026-11-21T14:44:00Z', 200.0],
+            ]]);
+    }
+
+    public function test_history_503_when_all_rows_invalid(): void
+    {
+        Http::fake(['wp.test/*' => Http::response(['success' => true, 'results' => [
+            ['garbage', 3110.35],
+            ['2026-11-21 14:41:00', 0],
+        ]])]);
+
+        $this->withToken($this->token())->getJson('/v1/prices/history?period=1w')
+            ->assertStatus(503)->assertExactJson(['error' => 'storico_non_disponibile']);
+    }
+
     public function test_rejects_unknown_period(): void
     {
         $t = $this->token();

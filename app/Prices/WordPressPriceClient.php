@@ -76,8 +76,9 @@ class WordPressPriceClient
         if (! is_string($time) || ! is_numeric($eur) || (float) $eur <= 0) {
             return null;
         }
-        $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $time, 'UTC');
-        if ($at === false) {
+        try {
+            $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $time, 'UTC');
+        } catch (Throwable) {
             return null;
         }
 
