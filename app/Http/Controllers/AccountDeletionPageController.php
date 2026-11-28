@@ -27,10 +27,13 @@ class AccountDeletionPageController extends Controller
             return view('cancella-account', ['step' => 'email', 'error' => 'Inserisci un indirizzo email valido.']);
         }
 
-        // Risposta identica sia che l'account esista sia che non esista: nessuna enumerazione degli indirizzi.
-        if (User::where('email', $email)->exists()) {
-            $this->codes->issue($email);
-        }
+        // Risposta identica sia che l'account esista sia che non esista, e stesso lavoro prima della risposta:
+        // ricerca, codice e invio mail avvengono dopo la risposta (niente canale temporale, nessuna enumerazione).
+        defer(function () use ($email) {
+            if (User::where('email', $email)->exists()) {
+                $this->codes->issue($email);
+            }
+        });
 
         return view('cancella-account', [
             'step' => 'code',

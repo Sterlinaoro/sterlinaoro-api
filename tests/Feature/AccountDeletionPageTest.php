@@ -64,6 +64,29 @@ class AccountDeletionPageTest extends TestCase
         $this->assertDatabaseMissing('login_codes', ['email' => 'nessuno@example.it']);
     }
 
+    public function test_registered_and_unregistered_responses_are_identical_and_work_runs_after_response(): void
+    {
+        Mail::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+
+        $normalize = fn (string $body, string $email) => preg_replace(
+            '/name="_token" value="[^"]*"/', '', str_replace($email, 'EMAIL', $body)
+        );
+        $known = $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        $unknown = $this->post('/cancella-account/codice', ['email' => 'nessuno@example.it']);
+
+        $this->assertSame($known->getStatusCode(), $unknown->getStatusCode());
+        $this->assertSame(
+            $normalize($known->getContent(), 'mario@example.it'),
+            $normalize($unknown->getContent(), 'nessuno@example.it')
+        );
+        // Il lavoro differito e' stato eseguito dopo la risposta (terminate del kernel nel test client).
+        Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('mario@example.it'));
+        Mail::assertNotSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('nessuno@example.it'));
+        $this->assertDatabaseHas('login_codes', ['email' => 'mario@example.it']);
+        $this->assertDatabaseMissing('login_codes', ['email' => 'nessuno@example.it']);
+    }
+
     public function test_wrong_code_does_not_delete(): void
     {
         Mail::fake();
