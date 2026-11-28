@@ -58,7 +58,7 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log` |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SCHEME` | SMTP SiteGround della casella `app@sterlinaoro.it` (host e porta da Site Tools; es. porta 465 con `MAIL_SCHEME=smtps`) |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | credenziali di `app@sterlinaoro.it` |
-| `MAIL_TIMEOUT` | `10` (secondi). Verificare che `config/mail.php` legga la chiave `timeout` del mailer smtp; se non la legge, aggiungerla |
+| `MAIL_TIMEOUT` | `10` (secondi). Letta da `config/mail.php` (predefinito 10 s): impedisce che una risposta attenda a lungo l'SMTP |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `app@sterlinaoro.it`, `"SterlinaOro"` |
 | `STO_WP_BASE_URL` | prova: `https://www.staging27.sterlinaoro.it` (richiede il certificato di staging, F0.10); produzione: `https://www.sterlinaoro.it` |
 | `STO_WP_CATALOG_KEY` | stesso valore della costante `STO_APP_CATALOG_KEY` nel `wp-config.php` del WordPress di destinazione |
