@@ -2,13 +2,29 @@
 
 namespace Tests\Feature;
 
+use App\Models\Price;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class HealthTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_health_returns_ok(): void
     {
-        $this->getJson('/v1/health')->assertOk()->assertExactJson(['ok' => true]);
+        $this->getJson('/v1/health')->assertOk()->assertExactJson(['ok' => true, 'prezzo_aggiornato' => false]);
+    }
+
+    public function test_health_reports_stale_price(): void
+    {
+        $this->getJson('/v1/health')->assertExactJson(['ok' => true, 'prezzo_aggiornato' => false]);
+
+        Price::create(['recorded_at' => now()->subMinutes(5), 'eur_oz' => 3000, 'eur_g' => 96.4]);
+        $this->getJson('/v1/health')->assertExactJson(['ok' => true, 'prezzo_aggiornato' => true]);
+
+        Price::query()->delete();
+        Price::create(['recorded_at' => now()->subMinutes(16), 'eur_oz' => 3000, 'eur_g' => 96.4]);
+        $this->getJson('/v1/health')->assertExactJson(['ok' => true, 'prezzo_aggiornato' => false]);
     }
 
     public function test_hsts_header_on_https(): void

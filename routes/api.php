@@ -4,6 +4,7 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InstallationController;
+use App\Http\Controllers\PriceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -26,5 +27,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/account', [AccountController::class, 'show']);
         Route::delete('/account', [AccountController::class, 'destroy']);
         Route::post('/auth/logout', [AccountController::class, 'logout']);
+
+        Route::get('/prices/latest', [PriceController::class, 'latest']);
+        Route::get('/prices/history', [PriceController::class, 'history']);
     });
 });

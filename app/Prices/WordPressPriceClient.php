@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Prices;
+
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+class WordPressPriceClient
+{
+    public function latest(): ?PricePoint
+    {
+        $json = $this->get('/wp-json/gold-prices/v1/latest/eur');
+        $r = is_array($json) ? ($json['results'] ?? null) : null;
+        $point = is_array($r) ? $this->point($r['time'] ?? null, $r['eur'] ?? null) : null;
+
+        if (($json['success'] ?? null) !== true || $point === null) {
+            Log::warning('prezzo non valido dalla risposta di WordPress (ultimo prezzo)');
+
+            return null;
+        }
+
+        return $point;
+    }
+
+    /**
+     * @return array<int, PricePoint> vuoto se la risposta non è valida
+     */
+    public function history(string $period): array
+    {
+        $json = $this->get('/wp-json/gold-prices/v1/minute/eur/'.rawurlencode($period));
+        $rows = is_array($json) ? ($json['results'] ?? null) : null;
+
+        if (($json['success'] ?? null) !== true || ! is_array($rows)) {
+            Log::warning('prezzo non valido dalla risposta di WordPress (storico)', ['period' => $period]);
+
+            return [];
+        }
+
+        $out = [];
+        foreach ($rows as $row) {
+            $p = is_array($row) ? $this->point($row[0] ?? null, $row[1] ?? null) : null;
+            if ($p !== null) {
+                $out[] = $p;
+            }
+        }
+
+        return $out;
+    }
+
+    private function get(string $path): ?array
+    {
+        $base = rtrim((string) config('sterlinaoro.wp_base_url'), '/');
+
+        try {
+            $response = $this->http()->get($base.$path);
+            $json = $response->successful() ? $response->json() : null;
+        } catch (Throwable $e) {
+            Log::warning('prezzo non valido: richiesta a WordPress fallita', ['errore' => $e::class]);
+
+            return null;
+        }
+
+        return is_array($json) ? $json : null;
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::timeout(10)->withHeaders(['User-Agent' => 'sterlinaoro-api/1.0'])->acceptJson();
+    }
+
+    private function point(mixed $time, mixed $eur): ?PricePoint
+    {
+        if (! is_string($time) || ! is_numeric($eur) || (float) $eur <= 0) {
+            return null;
+        }
+        $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $time, 'UTC');
+        if ($at === false) {
+            return null;
+        }
+
+        return PricePoint::fromOunce($at, (float) $eur);
+    }
+}
