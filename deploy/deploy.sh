@@ -52,13 +52,24 @@ set -euo pipefail
 cd ${APP_DIR}
 git fetch origin
 git reset --hard origin/${BRANCH}
-${PHP_BIN} ${COMPOSER_PHAR} install --no-dev --optimize-autoloader --no-interaction
+# </dev/null: questo script arriva da stdin (bash -s) e composer non deve consumarne il resto.
+${PHP_BIN} ${COMPOSER_PHAR} install --no-dev --optimize-autoloader --no-interaction </dev/null
+# Via la configurazione in cache della versione precedente: le migrazioni devono leggere il .env attuale.
+${PHP_BIN} artisan config:clear
 ${PHP_BIN} artisan migrate --force
 ${PHP_BIN} artisan config:cache
 ${PHP_BIN} artisan route:cache
 echo "Commit rilasciato: \$(git rev-parse --short HEAD)"
 echo "GET /v1/health:"
-curl -sS -A "okhttp/4.12.0" -w "\nHTTP %{http_code}\n" --max-time 20 ${HEALTH_URL}
+SALUTE_OK=1
+curl -fsS -A "okhttp/4.12.0" -w "\nHTTP %{http_code}\n" --max-time 20 ${HEALTH_URL} || SALUTE_OK=0
+if [ "\$SALUTE_OK" -eq 1 ]; then
+  echo "Rilascio completato: /v1/health risponde."
+else
+  echo "ERRORE: rilascio applicato ma GET /v1/health non è riuscita (errore HTTP o servizio non raggiungibile)."
+  echo "Controllare storage/logs/laravel.log; se serve, rollback come da docs/rilascio.md §7."
+  exit 1
+fi
 REMOTE_EOF
 
 SSH_CMD=("$SSH_BIN" -i "$SSH_KEY" -p "$SSH_PORT" -o IdentitiesOnly=yes "${SSH_USER}@${SSH_HOST}")
