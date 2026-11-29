@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Accounts\DeleteAccount;
 use App\Auth\LoginCodeService;
+use App\Jobs\SendAccountDeletionCode;
 use App\Models\User;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -27,13 +28,9 @@ class AccountDeletionPageController extends Controller
             return view('cancella-account', ['step' => 'email', 'error' => 'Inserisci un indirizzo email valido.']);
         }
 
-        // Risposta identica sia che l'account esista sia che non esista, e stesso lavoro prima della risposta:
-        // ricerca, codice e invio mail avvengono dopo la risposta (niente canale temporale, nessuna enumerazione).
-        defer(function () use ($email) {
-            if (User::where('email', $email)->exists()) {
-                $this->codes->issue($email);
-            }
-        });
+        // Risposta identica sia che l'account esista sia che non esista, e stesso lavoro nella richiesta: un solo
+        // inserimento in coda. Ricerca, codice e invio mail li fa il job (scheduler), niente canale temporale.
+        SendAccountDeletionCode::dispatch($email);
 
         return view('cancella-account', [
             'step' => 'code',

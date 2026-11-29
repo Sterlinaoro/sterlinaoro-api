@@ -12,6 +12,11 @@ Schedule::command('login-codes:prune')->everyFifteenMinutes()->withoutOverlappin
 Schedule::command('installations:prune')->dailyAt('03:00')->withoutOverlapping(10);
 Schedule::command('prices:prune')->dailyAt('03:10')->withoutOverlapping(10);
 
+// Nessun worker permanente sull'hosting: la coda (codici della pagina di cancellazione) la svuota lo scheduler.
+Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --queue=default')
+    ->everyMinute()->withoutOverlapping(10);
+Schedule::command('queue:prune-failed --hours=24')->daily()->withoutOverlapping(10);
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

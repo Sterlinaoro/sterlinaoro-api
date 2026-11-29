@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Auth\LoginCodeService;
+use App\Jobs\SendAccountDeletionCode;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class AccountDeletionPageTest extends TestCase
@@ -34,12 +36,15 @@ class AccountDeletionPageTest extends TestCase
     public function test_full_flow_deletes_account(): void
     {
         Mail::fake();
+        Queue::fake();
         $user = User::factory()->create(['email' => 'mario@example.it']);
         $user->createToken('app');
         $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
 
         $this->post('/cancella-account/codice', ['email' => ' Mario@Example.IT '])
             ->assertOk()->assertSee(self::SENT);
+        Queue::assertPushed(SendAccountDeletionCode::class, 1);
+        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
 
         $code = Mail::sent(LoginCodeMail::class)->first()->code;
 
@@ -52,9 +57,10 @@ class AccountDeletionPageTest extends TestCase
         $this->assertDatabaseCount('login_codes', 0);
     }
 
-    public function test_unknown_email_gets_same_response(): void
+    public function test_known_and_unknown_emails_each_push_one_job_and_send_nothing_during_the_request(): void
     {
         Mail::fake();
+        Queue::fake();
         User::factory()->create(['email' => 'mario@example.it']);
 
         $known = $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
@@ -62,14 +68,16 @@ class AccountDeletionPageTest extends TestCase
 
         $known->assertOk()->assertSee(self::SENT);
         $unknown->assertOk()->assertSee(self::SENT);
-        Mail::assertSent(LoginCodeMail::class, 1);
-        Mail::assertNotSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('nessuno@example.it'));
-        $this->assertDatabaseMissing('login_codes', ['email' => 'nessuno@example.it']);
+        Queue::assertPushed(SendAccountDeletionCode::class, 2);
+        Queue::assertPushed(SendAccountDeletionCode::class, fn ($j) => $j->email === 'mario@example.it');
+        Queue::assertPushed(SendAccountDeletionCode::class, fn ($j) => $j->email === 'nessuno@example.it');
+        Mail::assertNothingSent();
+        $this->assertDatabaseCount('login_codes', 0);
     }
 
-    public function test_registered_and_unregistered_responses_are_identical_and_work_runs_after_response(): void
+    public function test_registered_and_unregistered_responses_are_identical(): void
     {
-        Mail::fake();
+        Queue::fake();
         User::factory()->create(['email' => 'mario@example.it']);
 
         $normalize = fn (string $body, string $email) => preg_replace(
@@ -83,18 +91,15 @@ class AccountDeletionPageTest extends TestCase
             $normalize($known->getContent(), 'mario@example.it'),
             $normalize($unknown->getContent(), 'nessuno@example.it')
         );
-        // Il lavoro differito e' stato eseguito dopo la risposta (terminate del kernel nel test client).
-        Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('mario@example.it'));
-        Mail::assertNotSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('nessuno@example.it'));
-        $this->assertDatabaseHas('login_codes', ['email' => 'mario@example.it']);
-        $this->assertDatabaseMissing('login_codes', ['email' => 'nessuno@example.it']);
     }
 
     public function test_wrong_code_does_not_delete(): void
     {
         Mail::fake();
+        Queue::fake();
         User::factory()->create(['email' => 'mario@example.it']);
         $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
         $code = Mail::sent(LoginCodeMail::class)->first()->code;
         $wrong = $code === '000000' ? '111111' : '000000';
 
@@ -130,8 +135,10 @@ class AccountDeletionPageTest extends TestCase
 
     public function test_invalid_email_is_rejected(): void
     {
+        Queue::fake();
         $this->post('/cancella-account/codice', ['email' => 'non-una-email'])
             ->assertOk()->assertSee('indirizzo email valido')->assertDontSee(self::SENT);
+        Queue::assertNothingPushed();
     }
 
     public function test_csrf_is_enforced(): void

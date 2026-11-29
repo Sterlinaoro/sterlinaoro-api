@@ -33,8 +33,9 @@ Il rilascio in produzione richiede l'ok esplicito di Enzo.
 
   Si esegue sempre come `/usr/local/bin/php84 ~/bin/composer.phar ...`. Aggiornamento: `... composer.phar self-update`.
 - Directory scrivibili: `app/storage` e `app/bootstrap/cache`.
-- Primo avvio: `cd ~/www/<sito>/app && /usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`,
-  creare `.env`, `php84 artisan key:generate`, `php84 artisan migrate --force`.
+- Primo avvio, in quest'ordine: **prima** creare `.env` (la guardia sul mailer di produzione blocca `composer install`
+  se manca), poi `cd ~/www/<sito>/app && /usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`,
+  `php84 artisan key:generate`, `php84 artisan migrate --force`.
 
 ## 2. Chiavi del file `.env`
 
@@ -91,6 +92,12 @@ Comandi pianificati (`routes/console.php`), ognuno con un lock anti-sovrapposizi
 | `login-codes:prune` | ogni 15 minuti (con il cron ogni 2 minuti: alle :00 e alle :30) | cancella i codici di accesso scaduti |
 | `installations:prune` | ogni giorno alle 03:00 UTC | cancella le installazioni senza contatti da oltre 180 giorni |
 | `prices:prune` | ogni giorno alle 03:10 UTC | cancella i prezzi copiati da oltre 30 giorni |
+| `queue:work --stop-when-empty --max-time=50` | ogni minuto | svuota la coda (`QUEUE_CONNECTION=database`) |
+| `queue:prune-failed --hours=24` | ogni giorno alle 00:00 UTC | cancella i job falliti da oltre 24 ore |
+
+**Coda**: sull'hosting non c'è un worker permanente; la coda la elabora lo scheduler (comando `queue:work` sopra, che si
+ferma da solo quando è vuota). Il codice della pagina di cancellazione account non parte durante la richiesta (altrimenti
+i tempi di risposta rivelerebbero se l'email è registrata) ma come job: arriva entro 1-2 minuti.
 
 ## 4. Controlli al primo rilascio
 
@@ -104,8 +111,9 @@ Comandi pianificati (`routes/console.php`), ognuno con un lock anti-sovrapposizi
   dell'installazione) diventano limiti globali condivisi da tutti gli utenti.
 - [ ] **MAIL_MAILER=smtp verificato**: nel `.env` `MAIL_MAILER=smtp` (non `log` né `array`) e una prova di invio reale
   (codice di accesso alla propria casella) arriva a destinazione.
-- [ ] **PHP come FPM/LiteSpeed**: il lavoro in `defer()` deve girare dopo l'invio della risposta. Verificare confrontando i
-  tempi di una richiesta su `/cancella-account/codice` con quelli dell'invio email (la risposta non deve attendere l'SMTP).
+- [ ] **Tempi della pagina di cancellazione**: `POST /cancella-account/codice` impiega lo stesso tempo per un'email
+  registrata e per una sconosciuta (la richiesta fa solo un inserimento nella tabella `jobs`), e il job viene elaborato:
+  la tabella `jobs` si svuota entro 2 minuti e il codice arriva alla casella registrata.
 - [ ] **Scheduler**: entro pochi minuti dal primo cron `prices:import` gira ogni 2 minuti e `GET /v1/health` mostra
   `prezzo_aggiornato: true`.
 - [ ] `.env` con permessi `600`; `APP_DEBUG=false` (una pagina d'errore non mostra stack trace); `laravel.log` senza email in chiaro.
