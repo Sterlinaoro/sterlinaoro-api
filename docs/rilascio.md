@@ -110,7 +110,11 @@ i tempi di risposta rivelerebbero se l'email è registrata) ma come job: arriva 
   `trustProxies` in `bootstrap/app.php`: altrimenti i limiti per IP (codici di accesso, installazioni, rotte
   dell'installazione) diventano limiti globali condivisi da tutti gli utenti.
 - [ ] **MAIL_MAILER=smtp verificato**: nel `.env` `MAIL_MAILER=smtp` (non `log` né `array`) e una prova di invio reale
-  (codice di accesso alla propria casella) arriva a destinazione.
+  (codice di accesso alla propria casella) arriva a destinazione. Se il codice non arriva, il log mostra solo la classe
+  dell'errore (`TransportException`); per leggere il motivo senza inviare email né stampare la password:
+  `php84 artisan tinker --execute='$t = app("mail.manager")->mailer("smtp")->getSymfonyTransport(); $t->start(); echo "SMTP OK\n";'`
+  (un «535 Incorrect authentication data» indica una password sbagliata). Password con `#`, `$` o spazi: scriverla
+  tra apici singoli nel `.env`; se contiene un apice singolo, cambiarla. Dopo la modifica: `config:cache`.
 - [ ] **Tempi della pagina di cancellazione**: `POST /cancella-account/codice` impiega lo stesso tempo per un'email
   registrata e per una sconosciuta (la richiesta fa solo un inserimento nella tabella `jobs`), e il job viene elaborato:
   la tabella `jobs` si svuota entro 2 minuti e il codice arriva alla casella registrata.
