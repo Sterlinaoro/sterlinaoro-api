@@ -1,0 +1,150 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Auth\LoginCodeService;
+use App\Jobs\SendAccountDeletionCode;
+use App\Mail\LoginCodeMail;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+class AccountDeletionPageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const SENT = "Se l'indirizzo è registrato, ti abbiamo inviato un codice.";
+
+    public function test_page_shows_email_form_and_explanation(): void
+    {
+        $this->get('/cancella-account')
+            ->assertOk()
+            ->assertSee('lang="it"', false)
+            ->assertSee('noindex', false)
+            ->assertSee('180 giorni')
+            ->assertSee('name="email"', false);
+    }
+
+    public function test_welcome_route_is_gone(): void
+    {
+        $this->get('/')->assertNotFound();
+    }
+
+    public function test_full_flow_deletes_account(): void
+    {
+        Mail::fake();
+        Queue::fake();
+        $user = User::factory()->create(['email' => 'mario@example.it']);
+        $user->createToken('app');
+        $user->quoteRequests()->create(['status' => 'lead_non_creato', 'created_at' => now()]);
+
+        $this->post('/cancella-account/codice', ['email' => ' Mario@Example.IT '])
+            ->assertOk()->assertSee(self::SENT);
+        Queue::assertPushed(SendAccountDeletionCode::class, 1);
+        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
+
+        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+
+        $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => $code])
+            ->assertOk()->assertSee('Account cancellato.');
+
+        $this->assertDatabaseMissing('users', ['email' => 'mario@example.it']);
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+        $this->assertDatabaseCount('quote_requests', 0);
+        $this->assertDatabaseCount('login_codes', 0);
+    }
+
+    public function test_known_and_unknown_emails_each_push_one_job_and_send_nothing_during_the_request(): void
+    {
+        Mail::fake();
+        Queue::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+
+        $known = $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        $unknown = $this->post('/cancella-account/codice', ['email' => 'nessuno@example.it']);
+
+        $known->assertOk()->assertSee(self::SENT);
+        $unknown->assertOk()->assertSee(self::SENT);
+        Queue::assertPushed(SendAccountDeletionCode::class, 2);
+        Queue::assertPushed(SendAccountDeletionCode::class, fn ($j) => $j->email === 'mario@example.it');
+        Queue::assertPushed(SendAccountDeletionCode::class, fn ($j) => $j->email === 'nessuno@example.it');
+        Mail::assertNothingSent();
+        $this->assertDatabaseCount('login_codes', 0);
+    }
+
+    public function test_registered_and_unregistered_responses_are_identical(): void
+    {
+        Queue::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+
+        $normalize = fn (string $body, string $email) => preg_replace(
+            '/name="_token" value="[^"]*"/', '', str_replace($email, 'EMAIL', $body)
+        );
+        $known = $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        $unknown = $this->post('/cancella-account/codice', ['email' => 'nessuno@example.it']);
+
+        $this->assertSame($known->getStatusCode(), $unknown->getStatusCode());
+        $this->assertSame(
+            $normalize($known->getContent(), 'mario@example.it'),
+            $normalize($unknown->getContent(), 'nessuno@example.it')
+        );
+    }
+
+    public function test_wrong_code_does_not_delete(): void
+    {
+        Mail::fake();
+        Queue::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+        $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
+        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+        $wrong = $code === '000000' ? '111111' : '000000';
+
+        $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => $wrong])
+            ->assertOk()->assertSee('Codice non valido o scaduto.')->assertDontSee('Account cancellato.');
+
+        $this->assertDatabaseHas('users', ['email' => 'mario@example.it']);
+    }
+
+    public function test_confirm_for_unknown_user_fails_without_deleting(): void
+    {
+        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => '123456'])
+            ->assertOk()->assertSee('Codice non valido o scaduto.');
+    }
+
+    public function test_confirm_checks_the_code_also_for_unknown_user(): void
+    {
+        // Codice chiesto dall'app per un'email senza account: la verifica avviene comunque (stesso lavoro sul
+        // database nei due casi), ma senza account non si cancella nulla e il messaggio è lo stesso.
+        Mail::fake();
+        app(LoginCodeService::class)->issue('nessuno@example.it');
+        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+        $wrong = $code === '000000' ? '111111' : '000000';
+
+        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $wrong])
+            ->assertOk()->assertSee('Codice non valido o scaduto.');
+        $this->assertEquals(1, DB::table('login_codes')->where('email', 'nessuno@example.it')->value('attempts'));
+
+        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $code])
+            ->assertOk()->assertSee('Codice non valido o scaduto.')->assertDontSee('Account cancellato.');
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_invalid_email_is_rejected(): void
+    {
+        Queue::fake();
+        $this->post('/cancella-account/codice', ['email' => 'non-una-email'])
+            ->assertOk()->assertSee('indirizzo email valido')->assertDontSee(self::SENT);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_csrf_is_enforced(): void
+    {
+        // Il middleware CSRF si disattiva da solo quando l'app gira in ambiente di test.
+        $this->app['env'] = 'production';
+        $this->post('/cancella-account/codice', ['email' => 'mario@example.it'])->assertStatus(419);
+    }
+}
