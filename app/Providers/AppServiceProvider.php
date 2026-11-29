@@ -16,7 +16,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Numeri brevi nel JSON (107.44, non 107.4399999…) qualunque sia l'impostazione dell'hosting: SiteGround usa
+        // serialize_precision = 100 invece del valore predefinito di PHP (-1).
+        ini_set('serialize_precision', '-1');
     }
 
     /**

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Price;
 use App\Models\User;
+use App\Providers\AppServiceProvider;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -52,6 +53,26 @@ class PriceApiTest extends TestCase
                 'rilevato_il' => '2026-11-28T14:41:07Z',
                 'ritardo_minuti' => 5,
             ]);
+    }
+
+    public function test_json_numbers_stay_short_when_host_sets_serialize_precision_100(): void
+    {
+        // SiteGround imposta serialize_precision = 100: senza correzione 107.44 uscirebbe con decine di cifre.
+        $previous = ini_get('serialize_precision');
+        ini_set('serialize_precision', '100');
+
+        try {
+            $this->app->register(AppServiceProvider::class, true);
+            Price::create(['recorded_at' => '2026-11-28 14:41:07', 'eur_oz' => 3341.72, 'eur_g' => 3341.72 / 31.1035]);
+
+            $body = $this->withToken($this->token())->get('/v1/prices/latest', ['Accept' => 'application/json'])
+                ->assertOk()->getContent();
+
+            $this->assertStringContainsString('"eur_g":107.44,', $body);
+            $this->assertStringContainsString('"eur_oz":3341.72,', $body);
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
     }
 
     public function test_latest_503_without_price(): void
