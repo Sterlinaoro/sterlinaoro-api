@@ -39,17 +39,46 @@ function sto_app_parse_titolo( string $s ): ?float {
 	return preg_match( '/^\d+(?:\.\d+)?$/', $s ) ? (float) $s : null;
 }
 
-/** Funzione pura: opzione del catalogo → ['versione' => md5 di monete, 'monete' => [...]] ordinata per sort_order. */
-function sto_app_catalogo_payload( array $catalog ): array {
+/**
+ * Immagine di una moneta dalla sua pagina sul sito (stessa regola del tema, page-catalogo.php e functions.php):
+ * get_page_by_path( url_btn senza barre ) → immagine in evidenza, misura 'medium'. Stringa vuota se non c'è.
+ * url_btn nel catalogo è un percorso del sito (es. /monete-d-oro/20-dollari-oro/); se fosse un URL completo se ne usa il percorso.
+ */
+function sto_app_immagine_pagina( string $url_btn ): string {
+	if ( preg_match( '#^https?://#i', $url_btn ) ) {
+		$url_btn = (string) wp_parse_url( $url_btn, PHP_URL_PATH );
+	}
+	$slug = trim( $url_btn, '/' );
+	if ( $slug === '' ) {
+		return '';
+	}
+	$pagina = get_page_by_path( $slug );
+	if ( ! $pagina ) {
+		return '';
+	}
+	return (string) ( get_the_post_thumbnail_url( $pagina->ID, 'medium' ) ?: '' );
+}
+
+/**
+ * Funzione pura: opzione del catalogo → ['versione' => md5 di monete, 'monete' => [...]] ordinata per sort_order.
+ * Se img_url (manuale) è vuoto e url_btn no, l'immagine è quella restituita da $immagine_pagina( url_btn ) (stringa vuota se manca).
+ * La versione è l'md5 delle monete già risolte: cambia anche quando cambia un'immagine.
+ */
+function sto_app_catalogo_payload( array $catalog, ?callable $immagine_pagina = null ): array {
 	$monete = array();
 	foreach ( array_values( $catalog ) as $c ) {
+		$img     = (string) ( $c['img_url'] ?? '' );
+		$url_btn = (string) ( $c['url_btn'] ?? '' );
+		if ( trim( $img ) === '' ) {
+			$img = ( $immagine_pagina !== null && trim( $url_btn ) !== '' ) ? (string) $immagine_pagina( $url_btn ) : '';
+		}
 		$monete[] = array(
 			'pkey'             => (string) ( $c['pkey'] ?? '' ),
 			'nome'             => (string) ( $c['nome'] ?? '' ),
 			'peso_g'           => sto_app_parse_grammi( (string) ( $c['peso_g'] ?? '' ) ),
 			'titolo_millesimi' => sto_app_parse_titolo( (string) ( $c['titolo_lega'] ?? '' ) ),
 			'fino_g'           => (float) ( $c['grams_fine'] ?? 0 ),
-			'img_url'          => (string) ( $c['img_url'] ?? '' ),
+			'img_url'          => $img,
 			'ordine'           => (int) ( $c['sort_order'] ?? 0 ),
 		);
 	}
@@ -73,7 +102,7 @@ add_action( 'rest_api_init', function () {
 				return $err;
 			}
 			$cat = get_option( 'sterlinaoro_catalog_coins', array() );
-			$res = new WP_REST_Response( sto_app_catalogo_payload( is_array( $cat ) ? $cat : array() ), 200 );
+			$res = new WP_REST_Response( sto_app_catalogo_payload( is_array( $cat ) ? $cat : array(), 'sto_app_immagine_pagina' ), 200 );
 			$res->header( 'Cache-Control', 'private, max-age=300' );
 			return $res;
 		},
