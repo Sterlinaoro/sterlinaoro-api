@@ -55,12 +55,12 @@ t( 'ordinate per ordine', $ord );
 t( 'versione presente', ! empty( $d['versione'] ) );
 
 $cat  = get_option( 'sterlinaoro_catalog_coins', array() );
-$p1   = sto_app_catalogo_payload( $cat );
+$p1   = sto_app_catalogo_payload( $cat, 'sto_app_immagine_pagina' ); // come l'endpoint (D4: fallback immagine dalla pagina)
 $cat2 = $cat;
 $k    = array_key_first( $cat2 );
 $cat2[ $k ]['nome'] = ( $cat2[ $k ]['nome'] ?? '' ) . ' X';
-$p2   = sto_app_catalogo_payload( $cat2 );
-t( 'versione stabile a parità di dati', $p1['versione'] === sto_app_catalogo_payload( $cat )['versione'] );
+$p2   = sto_app_catalogo_payload( $cat2, 'sto_app_immagine_pagina' );
+t( 'versione stabile a parità di dati', $p1['versione'] === sto_app_catalogo_payload( $cat, 'sto_app_immagine_pagina' )['versione'] );
 t( 'versione cambia se cambia una voce', $p1['versione'] !== $p2['versione'] );
 t( 'versione = md5 delle monete', ! empty( $d['versione'] ) && $d['versione'] === $p1['versione'] );
 
