@@ -45,4 +45,25 @@ class MailerGuardTest extends TestCase
 
         $this->assertSame('log', config('mail.default'));
     }
+
+    public function test_failover_mailer_is_rejected_in_production(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('MAIL_MAILER=smtp');
+
+        $this->bootIn('production', 'failover');
+    }
+
+    public function test_only_smtp_is_accepted_in_production(): void
+    {
+        try {
+            $this->bootIn('production', 'sendmail');
+            $this->fail('Il mailer sendmail non dovrebbe essere ammesso in produzione.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('MAIL_MAILER=smtp', $e->getMessage());
+        }
+
+        $this->bootIn('production', 'smtp');
+        $this->assertSame('smtp', config('mail.default'));
+    }
 }

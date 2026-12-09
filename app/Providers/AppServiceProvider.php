@@ -47,11 +47,12 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * Con il mailer `log` l'email interna di quotazione (dati personali) finirebbe in laravel.log; con `array`
-     * nessuna email partirebbe e la rete di sicurezza del 502 non scatterebbe mai.
+     * nessuna email partirebbe e la rete di sicurezza del 502 non scatterebbe mai; `failover`, `sendmail` e gli altri
+     * possono ricadere su `log`: in produzione si accetta solo `smtp` (anche ZeptoMail passa da lì).
      */
     private function ensureRealMailerInProduction(): void
     {
-        if ($this->app->environment('production') && in_array(config('mail.default'), ['log', 'array'], true)) {
+        if ($this->app->environment('production') && config('mail.default') !== 'smtp') {
             throw new RuntimeException(
                 'Mailer "'.config('mail.default').'" non ammesso in produzione: configurare MAIL_MAILER=smtp nel file .env.'
             );

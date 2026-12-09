@@ -200,4 +200,14 @@ class QuoteRequestTest extends TestCase
         }
         $this->postJson('/v1/quote-requests', $this->body(), $headers)->assertStatus(429);
     }
+
+    public function test_validation_messages_are_in_italian(): void
+    {
+        $body = $this->body();
+        unset($body['nome']);
+
+        $this->postJson('/v1/quote-requests', $body, $this->auth())
+            ->assertStatus(422)
+            ->assertJsonPath('errors.nome.0', 'Il campo nome è obbligatorio.');
+    }
 }

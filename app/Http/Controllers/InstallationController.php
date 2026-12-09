@@ -96,7 +96,7 @@ class InstallationController extends Controller
                 $row()->where('price_eur_g', '!=', $price)
                     ->update(['price_eur_g' => $price, 'active' => true, 'triggered_at' => null]);
             }
-        });
+        }, 3); // fino a 3 tentativi: un deadlock tra due PUT concorrenti non deve dare 500
 
         return response()->json($this->payload($installation));
     }
