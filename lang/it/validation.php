@@ -24,6 +24,7 @@ return [
     'string' => 'Il campo :attribute deve essere un testo.',
 
     'attributes' => [
+        'idempotency_key' => 'chiave della richiesta',
         'tipo' => 'tipo',
         'voci' => 'voci',
         'voci.*.descrizione' => 'descrizione',

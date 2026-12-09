@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\QuoteRequest;
+use App\Models\User;
 use App\Quotes\QuoteLeadBuilder;
 use App\Quotes\QuoteNotificationMail;
 use App\Zoho\ZohoLeadClient;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -14,7 +17,11 @@ class QuoteRequestController extends Controller
 {
     public function store(Request $request, ZohoLeadClient $zoho): JsonResponse
     {
+        $key = $request->header('Idempotency-Key');
+        $request->merge(['idempotency_key' => $key]);
+
         $data = $request->validate([
+            'idempotency_key' => ['nullable', 'regex:/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i'],
             'tipo' => ['required', 'in:vendo,compro'],
             'voci' => ['nullable', 'array', 'max:30'],
             'voci.*.descrizione' => ['required', 'string', 'max:120'],
@@ -26,7 +33,10 @@ class QuoteRequestController extends Controller
             'telefono' => ['required', 'regex:/^[0-9 +]{6,20}$/'],
             'citta' => ['required', 'string', 'max:60'],
             'consenso' => ['accepted'],
+        ], [
+            'idempotency_key.regex' => 'La chiave della richiesta non è valida.',
         ]);
+        unset($data['idempotency_key']);
         $data['voci'] = $data['voci'] ?? [];
 
         if ($data['voci'] === [] && trim((string) ($data['testo_libero'] ?? '')) === '') {
@@ -37,6 +47,17 @@ class QuoteRequestController extends Controller
         }
 
         $user = $request->user();
+
+        // Correzione del Piano 3 al §5.2 della spec: la colonna contiene solo l'impronta SHA-256 di un numero
+        // casuale generato dall'app, mai alcun contenuto della richiesta.
+        $hash = $key === null ? null : hash('sha256', strtolower($key));
+
+        // La riga si inserisce PRIMA di Zoho: l'indice unico (user_id, hash) impedisce i doppi invii.
+        $row = $this->claim($user, $hash);
+        if ($row === null) {
+            return response()->json(['stato' => 'ricevuta', 'ripetuta' => true], 200);
+        }
+
         $leadId = $zoho->createLead(QuoteLeadBuilder::build($data, $user->email));
 
         try {
@@ -45,18 +66,41 @@ class QuoteRequestController extends Controller
         } catch (\Throwable $e) {
             if ($leadId === null) {
                 Log::error('Richiesta di quotazione: né lead né email ('.get_class($e).')');
+                $row->delete(); // così un nuovo tentativo con la stessa chiave può ripartire
 
                 return response()->json(['error' => 'invio_non_riuscito'], 502);
             }
             Log::warning('Richiesta di quotazione: email di notifica non inviata ('.get_class($e).')');
         }
 
-        $user->quoteRequests()->create([
+        $row->update([
             'status' => $leadId ? 'lead_creato' : 'lead_non_creato',
             'zoho_lead_id' => $leadId,
-            'created_at' => now(),
         ]);
 
         return response()->json(['stato' => 'ricevuta'], 201);
+    }
+
+    /** Inserisce la riga "in_corso"; restituisce null se la stessa chiave è già stata presa (richiesta ripetuta). */
+    private function claim(User $user, ?string $hash): ?QuoteRequest
+    {
+        $attrs = ['status' => 'in_corso', 'idempotency_key_hash' => $hash, 'created_at' => now()];
+
+        try {
+            return $user->quoteRequests()->create($attrs);
+        } catch (UniqueConstraintViolationException) {
+            $existing = $user->quoteRequests()->where('idempotency_key_hash', $hash)->first();
+            if ($existing !== null && ! ($existing->status === 'in_corso' && $existing->created_at->lt(now()->subMinutes(10)))) {
+                return null;
+            }
+
+            // Riga rimasta "in_corso" da oltre 10 minuti (processo interrotto): si libera e si ritenta una volta.
+            $existing?->delete();
+            try {
+                return $user->quoteRequests()->create($attrs);
+            } catch (UniqueConstraintViolationException) {
+                return null;
+            }
+        }
     }
 }

@@ -182,7 +182,7 @@ class QuoteRequestTest extends TestCase
         $this->postJson('/v1/quote-requests', $this->body(), $this->auth())->assertCreated();
 
         $this->assertEqualsCanonicalizing(
-            ['id', 'user_id', 'status', 'zoho_lead_id', 'created_at'],
+            ['id', 'user_id', 'status', 'zoho_lead_id', 'created_at', 'idempotency_key_hash'],
             Schema::getColumnListing('quote_requests')
         );
         foreach ((array) DB::table('quote_requests')->first() as $value) {
@@ -209,5 +209,129 @@ class QuoteRequestTest extends TestCase
         $this->postJson('/v1/quote-requests', $body, $this->auth())
             ->assertStatus(422)
             ->assertJsonPath('errors.nome.0', 'Il campo nome è obbligatorio.');
+    }
+
+    private const KEY = '3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b';
+    private const KEY2 = '9a1c7e55-0b3d-4f8a-8c2e-7d6f5e4d3c2b';
+
+    public function test_same_key_creates_one_lead_and_one_email(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $headers = $this->auth() + ['Idempotency-Key' => self::KEY];
+
+        $this->postJson('/v1/quote-requests', $this->body(), $headers)
+            ->assertCreated()->assertExactJson(['stato' => 'ricevuta']);
+        $this->postJson('/v1/quote-requests', $this->body(), $headers)
+            ->assertOk()->assertExactJson(['stato' => 'ricevuta', 'ripetuta' => true]);
+
+        Http::assertSentCount(2); // un token e un solo lead
+        Mail::assertSentCount(1);
+        $this->assertDatabaseCount('quote_requests', 1);
+    }
+
+    public function test_different_keys_create_two_leads(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $auth = $this->auth();
+
+        $this->postJson('/v1/quote-requests', $this->body(), $auth + ['Idempotency-Key' => self::KEY])->assertCreated();
+        $this->postJson('/v1/quote-requests', $this->body(), $auth + ['Idempotency-Key' => self::KEY2])->assertCreated();
+
+        Mail::assertSentCount(2);
+        $this->assertDatabaseCount('quote_requests', 2);
+    }
+
+    public function test_invalid_key_is_rejected(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth() + ['Idempotency-Key' => 'abc'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('idempotency_key');
+
+        Mail::assertNothingSent();
+        $this->assertDatabaseCount('quote_requests', 0);
+    }
+
+    public function test_after_502_the_same_key_can_be_retried(): void
+    {
+        $headers = $this->auth() + ['Idempotency-Key' => self::KEY];
+
+        $this->zohoDown();
+        Mail::shouldReceive('to')->once()->andThrow(new \RuntimeException('smtp down'));
+        $this->postJson('/v1/quote-requests', $this->body(), $headers)->assertStatus(502);
+        $this->assertDatabaseCount('quote_requests', 0);
+
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Cache::flush();
+        $this->zohoOk();
+        Mail::shouldReceive('to')->once()->andReturn(\Mockery::mock(['send' => null]));
+        $this->postJson('/v1/quote-requests', $this->body(), $headers)
+            ->assertCreated()->assertExactJson(['stato' => 'ricevuta']);
+        $this->assertDatabaseHas('quote_requests', ['status' => 'lead_creato']);
+    }
+
+    public function test_key_is_stored_only_as_hash(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $key = strtoupper(self::KEY);
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth() + ['Idempotency-Key' => $key])->assertCreated();
+
+        $row = DB::table('quote_requests')->first();
+        $this->assertSame(hash('sha256', strtolower($key)), $row->idempotency_key_hash);
+        foreach ((array) $row as $value) {
+            $this->assertStringNotContainsStringIgnoringCase(self::KEY, (string) $value);
+        }
+    }
+
+    public function test_same_key_of_another_user_does_not_block(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth() + ['Idempotency-Key' => self::KEY])->assertCreated();
+        $this->app['auth']->forgetGuards(); // la guardia Sanctum tiene in cache il primo utente
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth() + ['Idempotency-Key' => self::KEY])->assertCreated();
+
+        Mail::assertSentCount(2);
+    }
+
+    public function test_stale_in_progress_row_does_not_block_forever(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $user = User::factory()->create();
+        DB::table('quote_requests')->insert([
+            'user_id' => $user->id, 'status' => 'in_corso',
+            'idempotency_key_hash' => hash('sha256', self::KEY),
+            'created_at' => now()->subMinutes(11),
+        ]);
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth($user) + ['Idempotency-Key' => self::KEY])
+            ->assertCreated();
+        Mail::assertSentCount(1);
+        $this->assertDatabaseCount('quote_requests', 1);
+        $this->assertDatabaseHas('quote_requests', ['status' => 'lead_creato']);
+    }
+
+    public function test_recent_in_progress_row_is_treated_as_repeated(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $user = User::factory()->create();
+        DB::table('quote_requests')->insert([
+            'user_id' => $user->id, 'status' => 'in_corso',
+            'idempotency_key_hash' => hash('sha256', self::KEY),
+            'created_at' => now()->subMinutes(2),
+        ]);
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth($user) + ['Idempotency-Key' => self::KEY])
+            ->assertOk()->assertExactJson(['stato' => 'ricevuta', 'ripetuta' => true]);
+        Mail::assertNothingSent();
     }
 }
