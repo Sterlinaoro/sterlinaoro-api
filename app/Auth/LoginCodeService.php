@@ -4,8 +4,10 @@ namespace App\Auth;
 
 use App\Mail\LoginCodeMail;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Codici di accesso monouso a 6 cifre inviati per email. Nel database resta solo l'HMAC del codice.
@@ -16,16 +18,56 @@ class LoginCodeService
 
     public const MAX_ATTEMPTS = 5;
 
+    /** Accesso dei revisori degli store: chiave e finestra del limite di errori (globale, non per IP). */
+    private const REVIEW_LIMIT_KEY = 'review-login';
+
+    private const REVIEW_MAX_FAILURES = 5;
+
+    private const REVIEW_DECAY_SECONDS = 900;
+
     /** Unico punto di normalizzazione dell'email (trim + minuscolo). */
     public static function normalize(mixed $email): string
     {
         return mb_strtolower(trim(is_string($email) ? $email : ''));
     }
 
+    /**
+     * Accesso dei revisori Apple/Google: attivo solo se sono impostati sia l'email sia l'hash bcrypt del codice fisso.
+     * Se uno dei due e' vuoto l'email di revisione e' un'email qualsiasi.
+     */
+    private function isReviewEmail(string $normalizedEmail): bool
+    {
+        $reviewEmail = self::normalize(config('sterlinaoro.review_email'));
+        $hash = config('sterlinaoro.review_code_hash');
+
+        return $reviewEmail !== '' && is_string($hash) && $hash !== '' && hash_equals($reviewEmail, $normalizedEmail);
+    }
+
+    /** Codice fisso dei revisori: confronto bcrypt (tempo costante) con limite agli errori. Non registra nulla. */
+    private function verifyReviewCode(string $code): bool
+    {
+        if (RateLimiter::tooManyAttempts(self::REVIEW_LIMIT_KEY, self::REVIEW_MAX_FAILURES)) {
+            return false;
+        }
+
+        if (Hash::check($code, (string) config('sterlinaoro.review_code_hash'))) {
+            return true;
+        }
+
+        RateLimiter::hit(self::REVIEW_LIMIT_KEY, self::REVIEW_DECAY_SECONDS);
+
+        return false;
+    }
+
     /** Crea un nuovo codice (cancellando i precedenti) e lo invia per email. */
     public function issue(string $email): void
     {
         $email = self::normalize($email);
+
+        // Revisori: nessun codice, nessuna email, nessuna riga in login_codes.
+        if ($this->isReviewEmail($email)) {
+            return;
+        }
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
         DB::transaction(function () use ($email, $code) {
@@ -54,6 +96,10 @@ class LoginCodeService
     public function verify(string $email, string $code, bool $consume = true): bool
     {
         $email = self::normalize($email);
+
+        if ($this->isReviewEmail($email)) {
+            return $this->verifyReviewCode($code);
+        }
 
         $row = DB::table('login_codes')
             ->where('email', $email)
@@ -89,7 +135,13 @@ class LoginCodeService
 
     public function consume(string $email): void
     {
-        DB::table('login_codes')->where('email', self::normalize($email))->delete();
+        $email = self::normalize($email);
+
+        if ($this->isReviewEmail($email)) {
+            return;
+        }
+
+        DB::table('login_codes')->where('email', $email)->delete();
     }
 
     private function hash(string $code): string

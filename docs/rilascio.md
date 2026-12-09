@@ -57,7 +57,7 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `CACHE_STORE` | `database`. Nota: il token di accesso Zoho è salvato qui **in chiaro** per al massimo 55 minuti |
 | `SESSION_DRIVER`, `QUEUE_CONNECTION` | `database` (come da `.env.example`) |
 | `SESSION_SECURE_COOKIE` | `true`: il cookie di sessione della pagina `/cancella-account` viaggia solo su HTTPS |
-| `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log`. Con `APP_ENV=production` e mailer `log` o `array` il servizio non si avvia (errore esplicito), anche durante il rilascio |
+| `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log`. Con `APP_ENV=production` qualsiasi mailer diverso da `smtp` (`log`, `array`, ecc.) blocca l'avvio del servizio (errore esplicito), anche durante il rilascio |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SCHEME` | SMTP SiteGround della casella `app@sterlinaoro.it` (host e porta da Site Tools; es. porta 465 con `MAIL_SCHEME=smtps`) |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | credenziali di `app@sterlinaoro.it` |
 | `MAIL_TIMEOUT` | `10` (secondi). Letta da `config/mail.php` (predefinito 10 s): impedisce che una risposta attenda a lungo l'SMTP |
@@ -70,6 +70,7 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `STO_EXPO_ACCESS_TOKEN` | token di accesso Expo per le push |
 | `STO_QUOTE_NOTIFY_TO` | destinatario dell'email interna; vuoto = `servizioclienti@sterlinaoro.it` |
 | `STO_LEAD_SOURCE` | vuoto = `App` |
+| `STO_REVIEW_EMAIL`, `STO_REVIEW_CODE_HASH` | accesso dei revisori Apple/Google, che non possono ricevere l'email con il codice. **Vuoti = accesso spento** (basta che uno dei due sia vuoto). Con entrambi impostati, quell'email entra con un codice fisso e **non riceve mai email** (né dall'app né dalla pagina `/cancella-account`). Il codice lo sceglie Enzo e lo custodisce in 1Password; nel repository e nel `.env` non compare mai in chiaro. **Formato del codice**: lo stesso controllo dei codici normali, cioè testo di 1-20 caratteri senza spazi iniziali o finali (consigliati 12-20 caratteri, lettere e cifre). L'hash lo calcola Enzo nel proprio terminale, incollando il codice quando richiesto: `/c/Users/abyss/php84/php.exe -r "echo password_hash(trim(fgets(STDIN)), PASSWORD_BCRYPT), PHP_EOL;"`; poi lo incolla nel `.env` via Site Tools **tra apici singoli** (`STO_REVIEW_CODE_HASH='$2y$12$...'`): l'hash contiene `$` e senza apici dotenv può interpolarlo e rovinarlo. Dopo 5 errori in 15 minuti (limite unico, non per IP) anche il codice giusto è rifiutato fino allo scadere della finestra |
 
 Dopo ogni modifica al `.env`: `php84 artisan config:cache` (lo fa anche `deploy.sh`).
 

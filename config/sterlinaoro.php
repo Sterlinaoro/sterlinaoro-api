@@ -16,5 +16,8 @@ return [
 
     'expo_access_token' => env('STO_EXPO_ACCESS_TOKEN'),
     'quote_notify_to' => env('STO_QUOTE_NOTIFY_TO') ?: 'servizioclienti@sterlinaoro.it',
+    // Accesso dei revisori degli store: spento se uno dei due valori e' vuoto. L'hash e' password_hash(codice, PASSWORD_BCRYPT).
+    'review_email' => env('STO_REVIEW_EMAIL'),
+    'review_code_hash' => env('STO_REVIEW_CODE_HASH'),
     'lead_source' => env('STO_LEAD_SOURCE') ?: 'App',
 ];
