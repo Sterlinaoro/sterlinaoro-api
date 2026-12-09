@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Installation;
 use App\Models\Threshold;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -37,7 +38,25 @@ class InstallationController extends Controller
             'push_token' => ['required', 'string', 'max:255', 'regex:/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/'],
         ]);
 
-        $request->attributes->get('installation')->update(['push_token' => $data['push_token']]);
+        $installation = $request->attributes->get('installation');
+
+        // Un codice push appartiene a una sola installazione: lo si toglie alle altre (che restano, con le loro
+        // soglie) e poi lo si assegna a questa. Fino a 3 tentativi per i deadlock; se due richieste corrono insieme
+        // e la seconda urta l'indice unico, si ripete la transazione una volta sola, poi l'errore passa.
+        $move = fn () => DB::transaction(function () use ($installation, $data) {
+            Installation::query()
+                ->where('push_token', $data['push_token'])
+                ->where('id', '!=', $installation->id)
+                ->update(['push_token' => null]);
+
+            $installation->update(['push_token' => $data['push_token']]);
+        }, 3);
+
+        try {
+            $move();
+        } catch (UniqueConstraintViolationException) {
+            $move();
+        }
 
         return response()->noContent();
     }

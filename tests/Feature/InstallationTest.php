@@ -247,4 +247,31 @@ class InstallationTest extends TestCase
         $this->assertNotNull(Installation::find($recent));
         $this->assertSame(0, DB::table('thresholds')->count());
     }
+
+    public function test_push_token_moves_to_the_new_installation(): void
+    {
+        [$a, $sa] = $this->register();
+        [$b, $sb] = $this->register();
+        $token = 'ExponentPushToken[same]';
+        $this->putJson('/v1/installation/thresholds', ['min_eur_g' => 90, 'max_eur_g' => null], $this->auth($a, $sa))->assertOk();
+
+        $this->putJson('/v1/installation/push-token', ['push_token' => $token], $this->auth($a, $sa))->assertNoContent();
+        $this->putJson('/v1/installation/push-token', ['push_token' => $token], $this->auth($b, $sb))->assertNoContent();
+
+        $this->assertNull(DB::table('installations')->where('id', $a)->value('push_token'));
+        $this->assertSame($token, DB::table('installations')->where('id', $b)->value('push_token'));
+        // L'altra installazione non si cancella e conserva le soglie.
+        $this->assertSame(1, DB::table('thresholds')->where('installation_id', $a)->count());
+    }
+
+    public function test_same_token_on_the_same_installation_stays_put(): void
+    {
+        [$a, $sa] = $this->register();
+        $token = 'ExponentPushToken[same]';
+
+        $this->putJson('/v1/installation/push-token', ['push_token' => $token], $this->auth($a, $sa))->assertNoContent();
+        $this->putJson('/v1/installation/push-token', ['push_token' => $token], $this->auth($a, $sa))->assertNoContent();
+
+        $this->assertSame($token, DB::table('installations')->where('id', $a)->value('push_token'));
+    }
 }

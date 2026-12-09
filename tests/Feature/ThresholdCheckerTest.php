@@ -372,4 +372,25 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(100, Threshold::where('active', false)->whereNotNull('triggered_at')->count());
         $this->assertContains('Controllo soglie interrotto', $logs->getArrayCopy());
     }
+
+    public function test_one_notification_when_two_installations_set_the_same_token(): void
+    {
+        Http::fake([self::EXPO => Http::response(['data' => [['status' => 'ok']]])]);
+        $token = 'ExponentPushToken[same]';
+        $ids = [];
+        foreach ([1, 2] as $n) {
+            $r = $this->postJson('/v1/installations', ['platform' => 'ios'])->assertCreated();
+            $h = ['Authorization' => 'Installation '.$r->json('installation_id').':'.$r->json('segreto')];
+            $this->putJson('/v1/installation/push-token', ['push_token' => $token], $h)->assertNoContent();
+            $this->putJson('/v1/installation/thresholds', ['min_eur_g' => null, 'max_eur_g' => 110], $h)->assertOk();
+            $ids[] = $r->json('installation_id');
+        }
+
+        $this->run_(110.00);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => count($r->data()) === 1 && $r->data()[0]['to'] === $token);
+        $this->assertNull(Installation::find($ids[0])->getRawOriginal('push_token'));
+        $this->assertSame($token, Installation::find($ids[1])->getRawOriginal('push_token'));
+    }
 }

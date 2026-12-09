@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -35,5 +36,34 @@ class ThresholdDeadlockTest extends TestCase
         $this->assertTrue($thrown);
         $this->assertEquals(90.00, DB::table('thresholds')->where('kind', 'min')->value('price_eur_g'));
         $this->assertEquals(110.00, DB::table('thresholds')->where('kind', 'max')->value('price_eur_g'));
+    }
+
+    public function test_push_token_retries_once_on_unique_collision(): void
+    {
+        $make = function () {
+            $r = $this->postJson('/v1/installations', ['platform' => 'ios'])->assertCreated();
+
+            return [$r->json('installation_id'), ['Authorization' => 'Installation '.$r->json('installation_id').':'.$r->json('segreto')]];
+        };
+        [$a, $ha] = $make();
+        [$b, $hb] = $make();
+        $token = 'ExponentPushToken[same]';
+        $this->putJson('/v1/installation/push-token', ['push_token' => $token], $ha)->assertNoContent();
+
+        // Al PRIMO aggiornamento del codice simula la collisione sull'indice unico (corsa con un'altra richiesta).
+        $thrown = false;
+        DB::beforeExecuting(function (string $query) use (&$thrown) {
+            if (! $thrown && str_contains($query, 'update "installations"') && str_contains($query, '"push_token"')) {
+                $thrown = true;
+
+                throw new UniqueConstraintViolationException('sqlite', $query, [], new \Exception('UNIQUE constraint failed'));
+            }
+        });
+
+        $this->putJson('/v1/installation/push-token', ['push_token' => $token], $hb)->assertNoContent();
+
+        $this->assertTrue($thrown);
+        $this->assertNull(DB::table('installations')->where('id', $a)->value('push_token'));
+        $this->assertSame($token, DB::table('installations')->where('id', $b)->value('push_token'));
     }
 }
