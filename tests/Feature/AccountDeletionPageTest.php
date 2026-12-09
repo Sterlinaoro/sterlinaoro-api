@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Auth\LoginCodeService;
 use App\Jobs\SendAccountDeletionCode;
+use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -46,7 +47,7 @@ class AccountDeletionPageTest extends TestCase
         Queue::assertPushed(SendAccountDeletionCode::class, 1);
         (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
 
-        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+        $code = Mail::sent(AccountDeletionCodeMail::class)->first()->code;
 
         $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => $code])
             ->assertOk()->assertSee('Account cancellato.');
@@ -100,7 +101,7 @@ class AccountDeletionPageTest extends TestCase
         User::factory()->create(['email' => 'mario@example.it']);
         $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
         (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
-        $code = Mail::sent(LoginCodeMail::class)->first()->code;
+        $code = Mail::sent(AccountDeletionCodeMail::class)->first()->code;
         $wrong = $code === '000000' ? '111111' : '000000';
 
         $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => $wrong])
@@ -139,6 +140,35 @@ class AccountDeletionPageTest extends TestCase
         $this->post('/cancella-account/codice', ['email' => 'non-una-email'])
             ->assertOk()->assertSee('indirizzo email valido')->assertDontSee(self::SENT);
         Queue::assertNothingPushed();
+    }
+
+    public function test_over_the_limit_the_code_route_answers_429_with_the_italian_page(): void
+    {
+        Queue::fake();
+        for ($i = 0; $i < 5; $i++) {
+            $this->post('/cancella-account/codice', ['email' => 'mario@example.it'])->assertOk();
+        }
+
+        $this->post('/cancella-account/codice', ['email' => 'mario@example.it'])
+            ->assertStatus(429)
+            ->assertSee('lang="it"', false)
+            ->assertSee('Troppi tentativi')
+            ->assertSee('Hai fatto troppi tentativi in poco tempo. Per sicurezza, riprova più tardi, tra circa un\'ora.', false)
+            ->assertSee('Torna alla pagina di cancellazione')
+            ->assertSee(route('account-deletion.show'), false)
+            ->assertDontSee('Too Many Requests');
+    }
+
+    public function test_over_the_limit_the_confirm_route_answers_429_with_the_italian_page(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => '000000'])->assertOk();
+        }
+
+        $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => '000000'])
+            ->assertStatus(429)
+            ->assertSee('Troppi tentativi')
+            ->assertDontSee('Too Many Requests');
     }
 
     public function test_csrf_is_enforced(): void

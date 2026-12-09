@@ -40,6 +40,31 @@ class AuthCodeTest extends TestCase
         $this->assertMatchesRegularExpression('/^\d{6}$/', Mail::sent(LoginCodeMail::class)->first()->code);
     }
 
+    public function test_login_mail_has_the_approved_subject_and_body(): void
+    {
+        // S-04 e S-05 (testi approvati il 9/12): il codice da solo su una riga.
+        $mail = new LoginCodeMail('123456');
+
+        $mail->assertHasSubject('Il tuo codice di accesso a SterlinaOro');
+        $this->assertSame(
+            "Il tuo codice è: 123456\n\nVale 10 minuti. Se non l'hai chiesto tu, ignora questa email.",
+            trim($mail->render())
+        );
+    }
+
+    public function test_rate_limited_api_route_keeps_the_json_429(): void
+    {
+        Mail::fake();
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])->assertStatus(202);
+        }
+
+        $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])
+            ->assertStatus(429)
+            ->assertHeader('Content-Type', 'application/json')
+            ->assertJsonStructure(['message']);
+    }
+
     public function test_email_is_normalized(): void
     {
         $code = $this->requestCode(' Mario@Example.IT ');

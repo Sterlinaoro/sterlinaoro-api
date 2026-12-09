@@ -2,6 +2,7 @@
 
 namespace App\Auth;
 
+use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -74,8 +75,11 @@ class LoginCodeService
         return false;
     }
 
-    /** Crea un nuovo codice (cancellando i precedenti) e lo invia per email. */
-    public function issue(string $email): void
+    /**
+     * Crea un nuovo codice (cancellando i precedenti) e lo invia per email. Con $forDeletion l'email e' quella della
+     * pagina di cancellazione dell'account (stesso codice e stessa durata, oggetto e testo propri).
+     */
+    public function issue(string $email, bool $forDeletion = false): void
     {
         $email = self::normalize($email);
 
@@ -97,7 +101,7 @@ class LoginCodeService
         });
 
         try {
-            Mail::to($email)->send(new LoginCodeMail($code));
+            Mail::to($email)->send($forDeletion ? new AccountDeletionCodeMail($code) : new LoginCodeMail($code));
         } catch (\Throwable $e) {
             // Non rivelare nulla al chiamante. Log fisso + classe: il messaggio puo contenere l'indirizzo.
             Log::error('Invio del codice di accesso non riuscito', ['exception' => get_class($e)]);

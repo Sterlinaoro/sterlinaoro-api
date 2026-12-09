@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Auth\LoginCodeService;
 use App\Jobs\SendAccountDeletionCode;
+use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
@@ -25,8 +26,10 @@ class SendAccountDeletionCodeTest extends TestCase
 
         (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
 
-        Mail::assertSent(LoginCodeMail::class, 1);
-        Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('mario@example.it'));
+        // Mail propria della cancellazione (S-06/S-07), non quella del codice di accesso.
+        Mail::assertSent(AccountDeletionCodeMail::class, 1);
+        Mail::assertSent(AccountDeletionCodeMail::class, fn (AccountDeletionCodeMail $m) => $m->hasTo('mario@example.it'));
+        Mail::assertNotSent(LoginCodeMail::class);
         $this->assertDatabaseCount('login_codes', 1);
         $this->assertDatabaseHas('login_codes', ['email' => 'mario@example.it']);
     }

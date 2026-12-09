@@ -29,7 +29,7 @@ class SendAccountDeletionCode implements ShouldBeEncrypted, ShouldQueue
     public function handle(LoginCodeService $codes): void
     {
         if (User::where('email', $this->email)->exists()) {
-            $codes->issue($this->email);
+            $codes->issue($this->email, forDeletion: true);
         }
     }
 }
