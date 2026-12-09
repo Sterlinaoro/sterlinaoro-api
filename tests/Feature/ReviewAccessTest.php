@@ -18,7 +18,7 @@ class ReviewAccessTest extends TestCase
 
     private const EMAIL = 'revisore@example.it';
 
-    private const CODE = 'Revisione-2026';
+    private const CODE = '482915';
 
     private function enableReview(): void
     {
@@ -132,6 +132,7 @@ class ReviewAccessTest extends TestCase
             $logged[] = $event->message.' '.json_encode($event->context);
         });
 
+        Log::info('canary');
         $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
         $this->verify(self::EMAIL, 'sbagliato')->assertStatus(422);
         $this->verify(self::EMAIL, self::CODE)->assertOk();
@@ -145,12 +146,38 @@ class ReviewAccessTest extends TestCase
         $this->assertStringNotContainsString((string) config('sterlinaoro.review_code_hash'), $dump);
     }
 
+    public function test_invalid_review_hash_fails_closed_without_leaking(): void
+    {
+        foreach (['482915', '$2y$12$troncato', password_hash(self::CODE, PASSWORD_ARGON2I)] as $badHash) {
+            config(['sterlinaoro.review_email' => self::EMAIL, 'sterlinaoro.review_code_hash' => $badHash]);
+            Mail::fake();
+            $logged = [];
+            Log::listen(function ($event) use (&$logged) {
+                $logged[] = $event->level.' '.$event->message.' '.json_encode($event->context);
+            });
+
+            Log::info('canary');
+            $this->verify(self::EMAIL, self::CODE)->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
+            $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
+
+            Mail::assertNothingSent();
+            $this->assertSame(0, User::count());
+            $dump = implode("
+", $logged);
+            $this->assertStringContainsString('canary', $dump);
+            $this->assertStringContainsString('warning', $dump);
+            $this->assertStringNotContainsString(self::CODE, $dump);
+            $this->assertStringNotContainsString($badHash, $dump);
+            $this->assertStringNotContainsString(self::EMAIL, $dump);
+        }
+    }
+
     public function test_review_hash_with_dollar_signs_works_when_loaded_from_env_file(): void
     {
         $hash = password_hash(self::CODE, PASSWORD_BCRYPT);
         $this->assertStringContainsString('$', $hash);
 
-        // Tra apici singoli dotenv non interpola i `$`: l'hash arriva intatto alla config.
+        // Tra apici singoli l'hash arriva intatto alla config (precauzione: phpdotenv interpola solo `${...}`).
         $parsed = Dotenv::parse("STO_REVIEW_CODE_HASH='{$hash}'\n");
         $this->assertSame($hash, $parsed['STO_REVIEW_CODE_HASH']);
 

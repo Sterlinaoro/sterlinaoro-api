@@ -43,18 +43,33 @@ class LoginCodeService
         return $reviewEmail !== '' && is_string($hash) && $hash !== '' && hash_equals($reviewEmail, $normalizedEmail);
     }
 
-    /** Codice fisso dei revisori: confronto bcrypt (tempo costante) con limite agli errori. Non registra nulla. */
-    private function verifyReviewCode(string $code): bool
+    /**
+     * Codice fisso dei revisori: confronto bcrypt con limite agli errori. Non registra mai codice, hash o email.
+     * Il tentativo si conta PRIMA del controllo (increment atomico): con richieste parallele nessuna ottiene una
+     * prova in piu oltre il tetto. Anche i tentativi fatti a limite raggiunto contano; i successi si rimborsano.
+     */
+    private function verifyReviewCode(#[\SensitiveParameter] string $code): bool
     {
-        if (RateLimiter::tooManyAttempts(self::REVIEW_LIMIT_KEY, self::REVIEW_MAX_FAILURES)) {
+        $hash = (string) config('sterlinaoro.review_code_hash');
+
+        // Hash non bcrypt (incollato male, argon, codice in chiaro): si rifiuta tutto, senza eccezioni con il codice nella traccia.
+        if ((password_get_info($hash)['algoName'] ?? '') !== 'bcrypt') {
+            Log::warning('Accesso dei revisori: STO_REVIEW_CODE_HASH non è un hash bcrypt valido');
+
             return false;
         }
 
-        if (Hash::check($code, (string) config('sterlinaoro.review_code_hash'))) {
-            return true;
+        $tentativi = RateLimiter::increment(self::REVIEW_LIMIT_KEY, self::REVIEW_DECAY_SECONDS);
+
+        if ($tentativi > self::REVIEW_MAX_FAILURES) {
+            return false;
         }
 
-        RateLimiter::hit(self::REVIEW_LIMIT_KEY, self::REVIEW_DECAY_SECONDS);
+        if (Hash::check($code, $hash)) {
+            RateLimiter::decrement(self::REVIEW_LIMIT_KEY, self::REVIEW_DECAY_SECONDS);
+
+            return true;
+        }
 
         return false;
     }
@@ -93,7 +108,7 @@ class LoginCodeService
      * Controlla il codice. Un codice sbagliato incrementa i tentativi; dopo 5 errori il codice e' bloccato.
      * Con $consume = true un codice corretto viene cancellato.
      */
-    public function verify(string $email, string $code, bool $consume = true): bool
+    public function verify(string $email, #[\SensitiveParameter] string $code, bool $consume = true): bool
     {
         $email = self::normalize($email);
 
