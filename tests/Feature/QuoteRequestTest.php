@@ -211,6 +211,33 @@ class QuoteRequestTest extends TestCase
             ->assertJsonPath('errors.nome.0', 'Il campo nome è obbligatorio.');
     }
 
+    /** S-20..S-26 (testi approvati il 9/12), alla lettera. */
+    public static function approvedValidationMessages(): array
+    {
+        return [
+            'S-20 obbligatorio' => [['nome' => ''], 'nome', 'Il campo nome è obbligatorio.'],
+            'S-21 nome troppo lungo' => [['nome' => str_repeat('a', 61)], 'nome', 'Il campo nome non può superare 60 caratteri.'],
+            'S-21 descrizione troppo lunga' => [['voci' => [['descrizione' => str_repeat('a', 121), 'quantita' => 1]]], 'voci.0.descrizione', 'Il campo descrizione non può superare 120 caratteri.'],
+            'S-21 testo libero' => [['testo_libero' => str_repeat('a', 1001)], 'testo_libero', 'Il testo non può superare 1000 caratteri.'],
+            'S-22 telefono' => [['telefono' => 'abc'], 'telefono', 'Il telefono non è valido: usa solo cifre, spazi e +, da 6 a 20 caratteri.'],
+            'S-23 quantita testo' => [['voci' => [['descrizione' => 'x', 'quantita' => 'tre']]], 'voci.0.quantita', 'La quantità deve essere un numero intero da 1 a 10000.'],
+            'S-23 quantita zero' => [['voci' => [['descrizione' => 'x', 'quantita' => 0]]], 'voci.0.quantita', 'La quantità deve essere un numero intero da 1 a 10000.'],
+            'S-23 quantita troppo alta' => [['voci' => [['descrizione' => 'x', 'quantita' => 10001]]], 'voci.0.quantita', 'La quantità deve essere un numero intero da 1 a 10000.'],
+            'S-24 troppe voci' => [['voci' => array_fill(0, 31, ['descrizione' => 'x', 'quantita' => 1])], 'voci', 'Puoi inviare al massimo 30 voci per richiesta.'],
+            'S-25 tipo' => [['tipo' => 'regalo'], 'tipo', 'Scegli se vuoi vendere o comprare.'],
+            'S-26 consenso' => [['consenso' => false], 'consenso', 'Devi accettare l\'informativa sulla privacy per continuare.'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('approvedValidationMessages')]
+    public function test_approved_validation_messages(array $over, string $field, string $message): void
+    {
+        $response = $this->postJson('/v1/quote-requests', $this->body($over), $this->auth())->assertStatus(422);
+
+        // La chiave del campo contiene punti (voci.0.quantita): si legge direttamente dall'array.
+        $this->assertSame($message, $response->json('errors')[$field][0] ?? null);
+    }
+
     private const KEY = '3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b';
     private const KEY2 = '9a1c7e55-0b3d-4f8a-8c2e-7d6f5e4d3c2b';
 

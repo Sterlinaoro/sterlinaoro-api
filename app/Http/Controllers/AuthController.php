@@ -59,7 +59,13 @@ class AuthController extends Controller
     private function validatedEmail(Request $request): string
     {
         $request->merge(['email' => LoginCodeService::normalize($request->input('email'))]);
-        $request->validate(['email' => ['required', 'email', 'max:254']]);
+        // S-28 (testo approvato il 9/12): lo stesso messaggio per email mancante, non valida o troppo lunga.
+        $invalid = 'Inserisci un indirizzo email valido.';
+        $request->validate(['email' => ['required', 'email', 'max:254']], [
+            'email.required' => $invalid,
+            'email.email' => $invalid,
+            'email.max' => $invalid,
+        ]);
 
         return $request->input('email');
     }

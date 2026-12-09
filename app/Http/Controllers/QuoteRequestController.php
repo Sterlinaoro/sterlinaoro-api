@@ -36,6 +36,16 @@ class QuoteRequestController extends Controller
             'consenso' => ['accepted'],
         ], [
             'idempotency_key.regex' => 'La chiave della richiesta non è valida.',
+            // Testi del servizio approvati il 9/12 (S-21..S-26). Gli altri messaggi sono in lang/it/validation.php.
+            'tipo.required' => 'Scegli se vuoi vendere o comprare.',
+            'tipo.in' => 'Scegli se vuoi vendere o comprare.',
+            'voci.max' => 'Puoi inviare al massimo 30 voci per richiesta.',
+            'voci.*.quantita.integer' => $quantita = 'La quantità deve essere un numero intero da 1 a 10000.',
+            'voci.*.quantita.min' => $quantita,
+            'voci.*.quantita.max' => $quantita,
+            'testo_libero.max' => 'Il testo non può superare 1000 caratteri.',
+            'telefono.regex' => 'Il telefono non è valido: usa solo cifre, spazi e +, da 6 a 20 caratteri.',
+            'consenso.accepted' => 'Devi accettare l\'informativa sulla privacy per continuare.',
         ]);
         unset($data['idempotency_key']);
         $data['voci'] = $data['voci'] ?? [];

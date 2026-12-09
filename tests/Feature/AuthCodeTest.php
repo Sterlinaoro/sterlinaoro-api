@@ -65,6 +65,16 @@ class AuthCodeTest extends TestCase
             ->assertJsonStructure(['message']);
     }
 
+    public function test_invalid_email_message_is_the_approved_one(): void
+    {
+        // S-28 (testo approvato il 9/12): uguale a quello della pagina di cancellazione.
+        foreach (['', 'non-una-email'] as $email) {
+            $this->postJson('/v1/auth/code', ['email' => $email])
+                ->assertStatus(422)
+                ->assertJsonPath('errors.email.0', 'Inserisci un indirizzo email valido.');
+        }
+    }
+
     public function test_email_is_normalized(): void
     {
         $code = $this->requestCode(' Mario@Example.IT ');
