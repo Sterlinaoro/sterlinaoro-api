@@ -319,7 +319,7 @@ class QuoteRequestTest extends TestCase
         $this->assertDatabaseHas('quote_requests', ['status' => 'lead_creato']);
     }
 
-    public function test_recent_in_progress_row_is_treated_as_repeated(): void
+    public function test_recent_in_progress_row_answers_409_without_zoho_or_email(): void
     {
         $this->zohoOk();
         Mail::fake();
@@ -331,7 +331,39 @@ class QuoteRequestTest extends TestCase
         ]);
 
         $this->postJson('/v1/quote-requests', $this->body(), $this->auth($user) + ['Idempotency-Key' => self::KEY])
+            ->assertStatus(409)->assertExactJson(['stato' => 'in_corso']);
+        Mail::assertNothingSent();
+        Http::assertNothingSent();
+    }
+
+    public function test_completed_row_older_than_10_minutes_is_still_repeated(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $user = User::factory()->create();
+        DB::table('quote_requests')->insert([
+            'user_id' => $user->id, 'status' => 'lead_creato', 'zoho_lead_id' => '1',
+            'idempotency_key_hash' => hash('sha256', self::KEY),
+            'created_at' => now()->subMinutes(30),
+        ]);
+
+        $this->postJson('/v1/quote-requests', $this->body(), $this->auth($user) + ['Idempotency-Key' => self::KEY])
             ->assertOk()->assertExactJson(['stato' => 'ricevuta', 'ripetuta' => true]);
         Mail::assertNothingSent();
+        Http::assertNothingSent();
+    }
+
+    public function test_blank_key_is_rejected(): void
+    {
+        $this->zohoOk();
+        Mail::fake();
+        $auth = $this->auth();
+
+        foreach (['', '   '] as $blank) {
+            $this->postJson('/v1/quote-requests', $this->body(), $auth + ['Idempotency-Key' => $blank])
+                ->assertStatus(422)->assertJsonValidationErrors('idempotency_key');
+        }
+        Mail::assertNothingSent();
+        $this->assertDatabaseCount('quote_requests', 0);
     }
 }

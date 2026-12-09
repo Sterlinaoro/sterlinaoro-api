@@ -18,7 +18,8 @@ class QuoteRequestController extends Controller
     public function store(Request $request, ZohoLeadClient $zoho): JsonResponse
     {
         $key = $request->header('Idempotency-Key');
-        $request->merge(['idempotency_key' => $key]);
+        // Un'intestazione presente ma vuota o di soli spazi e una chiave non valida (non "assente").
+        $request->merge(['idempotency_key' => $key !== null && trim($key) === '' ? 'vuota' : $key]);
 
         $data = $request->validate([
             'idempotency_key' => ['nullable', 'regex:/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i'],
@@ -54,6 +55,10 @@ class QuoteRequestController extends Controller
 
         // La riga si inserisce PRIMA di Zoho: l'indice unico (user_id, hash) impedisce i doppi invii.
         $row = $this->claim($user, $hash);
+        if ($row === 'in_corso') {
+            // La prima richiesta e ancora in corso: l'app tiene la stessa chiave e riprova piu tardi.
+            return response()->json(['stato' => 'in_corso'], 409);
+        }
         if ($row === null) {
             return response()->json(['stato' => 'ricevuta', 'ripetuta' => true], 200);
         }
@@ -81,8 +86,11 @@ class QuoteRequestController extends Controller
         return response()->json(['stato' => 'ricevuta'], 201);
     }
 
-    /** Inserisce la riga "in_corso"; restituisce null se la stessa chiave è già stata presa (richiesta ripetuta). */
-    private function claim(User $user, ?string $hash): ?QuoteRequest
+    /**
+     * Inserisce la riga "in_corso". Restituisce null se la stessa chiave e gia stata completata (ripetuta),
+     * la stringa 'in_corso' se un'altra richiesta con la stessa chiave e ancora in corso da meno di 10 minuti.
+     */
+    private function claim(User $user, ?string $hash): QuoteRequest|string|null
     {
         $attrs = ['status' => 'in_corso', 'idempotency_key_hash' => $hash, 'created_at' => now()];
 
@@ -90,8 +98,9 @@ class QuoteRequestController extends Controller
             return $user->quoteRequests()->create($attrs);
         } catch (UniqueConstraintViolationException) {
             $existing = $user->quoteRequests()->where('idempotency_key_hash', $hash)->first();
-            if ($existing !== null && ! ($existing->status === 'in_corso' && $existing->created_at->lt(now()->subMinutes(10)))) {
-                return null;
+            $stale = $existing !== null && $existing->status === 'in_corso' && $existing->created_at->lt(now()->subMinutes(10));
+            if ($existing !== null && ! $stale) {
+                return $existing->status === 'in_corso' ? 'in_corso' : null;
             }
 
             // Riga rimasta "in_corso" da oltre 10 minuti (processo interrotto): si libera e si ritenta una volta.
@@ -99,7 +108,9 @@ class QuoteRequestController extends Controller
             try {
                 return $user->quoteRequests()->create($attrs);
             } catch (UniqueConstraintViolationException) {
-                return null;
+                $again = $user->quoteRequests()->where('idempotency_key_hash', $hash)->first();
+
+                return $again !== null && $again->status !== 'in_corso' ? null : 'in_corso';
             }
         }
     }
