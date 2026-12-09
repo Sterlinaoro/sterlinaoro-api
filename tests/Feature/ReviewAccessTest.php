@@ -141,6 +141,7 @@ class ReviewAccessTest extends TestCase
         }
 
         $dump = implode("\n", $logged);
+        $this->assertStringContainsString('canary', $dump);
         $this->assertStringNotContainsString(self::CODE, $dump);
         $this->assertStringNotContainsString(self::EMAIL, $dump);
         $this->assertStringNotContainsString((string) config('sterlinaoro.review_code_hash'), $dump);
