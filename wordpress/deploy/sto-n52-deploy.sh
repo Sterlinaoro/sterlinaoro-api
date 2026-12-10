@@ -19,6 +19,15 @@ md5() { md5sum "$1" | cut -d' ' -f1; }
 purge() { (cd "$ROOT" && wp sg purge 2>&1 | tail -1) || true; }
 safe_rel() { case "$1" in ''|/*|*..*) return 1;; *) return 0;; esac; }
 
+# I backup stanno sotto uploads, raggiungibile via web: la cartella si crea (se manca) e si chiude con un .htaccess
+# (Apache 2.4) e un index.html vuoto, senza sovrascrivere quelli già presenti. Si chiama ogni volta che la si usa.
+proteggi_backup() {
+	local d="$WPC/uploads/sto-backups"
+	mkdir -p "$d"
+	[ -f "$d/.htaccess" ] || printf 'Require all denied\n' > "$d/.htaccess"
+	[ -f "$d/index.html" ] || : > "$d/index.html"
+}
+
 restore() {  # $1 = cartella di backup
 	local b="$1" f
 	if [ -d "$b/files" ]; then
@@ -39,6 +48,7 @@ restore() {  # $1 = cartella di backup
 if [ "$MODE" = rollback ]; then
 	[ -n "$RB" ] && [ -d "$RB" ] || { echo "cartella di backup non valida: $RB"; exit 1; }
 	case "$RB" in "$WPC/uploads/sto-backups/n52-$DX-"*) ;; *) echo "non è un backup di $DX in questo ambiente: $RB"; exit 1;; esac
+	proteggi_backup
 	restore "$RB"; purge; echo "rollback di $DX completato"; exit 0
 fi
 
@@ -68,6 +78,7 @@ done < "$MAN"
 [ "$MODE" = apply ] || { echo "--- dry-run: nessuna scrittura"; exit 0; }
 
 TS=$(date -u +%Y%m%d-%H%M%S); B="$WPC/uploads/sto-backups/n52-$DX-${ENV%%.*}-$TS"
+proteggi_backup
 mkdir -p "$B/files"; : > "$B/NEW-FILES.txt"; cp "$MAN" "$B/"
 FAILW=0
 while read -r path before after; do
