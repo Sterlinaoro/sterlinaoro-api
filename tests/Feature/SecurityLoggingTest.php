@@ -195,4 +195,84 @@ class SecurityLoggingTest extends TestCase
         $segreto = array_values(array_filter($parametri, fn ($p) => $p->getName() === 'secret'))[0];
         $this->assertNotEmpty($segreto->getAttributes(\SensitiveParameter::class));
     }
+
+    public function test_100_throttled_requests_from_one_ip_write_one_line(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson('/v1/installations', ['platform' => 'ios'])->assertCreated();
+        }
+
+        for ($i = 0; $i < 100; $i++) {
+            $this->postJson('/v1/installations', ['platform' => 'ios'])->assertStatus(429);
+        }
+
+        $this->assertCount(1, $this->warnings('Limite di richieste superato'));
+        $this->assertCount(1, $this->warnings());
+    }
+
+    public function test_the_same_event_is_written_again_after_a_minute(): void
+    {
+        for ($i = 0; $i < 3; $i++) {
+            $this->getJson('/v1/health?grammi=1')->assertStatus(422);
+        }
+        $this->assertCount(1, $this->warnings('Campi di portafoglio rifiutati'));
+
+        $this->travel(61)->seconds();
+        $this->getJson('/v1/health?grammi=1')->assertStatus(422);
+
+        $this->assertCount(2, $this->warnings('Campi di portafoglio rifiutati'));
+    }
+
+    public function test_an_hourly_cap_limits_the_lines_and_writes_one_suspension_line(): void
+    {
+        config(['sterlinaoro.security_log_hourly_cap' => 3]);
+
+        for ($i = 1; $i <= 8; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.$i])->getJson('/v1/health?grammi=1')->assertStatus(422);
+        }
+
+        $this->assertCount(3, $this->warnings('Campi di portafoglio rifiutati'));
+        $sospese = $this->warnings("Avvisi di sicurezza sospesi fino all'ora successiva");
+        $this->assertCount(1, $sospese);
+        $this->assertCount(4, $this->warnings());
+        $this->assertClean($sospese);
+        $this->assertStringNotContainsString('198.51.100', json_encode($this->warnings()));
+
+        // L'ora dopo si riparte.
+        $this->travel(61)->minutes();
+        $this->getJson('/v1/health?grammi=1')->assertStatus(422);
+        $this->assertCount(4, $this->warnings('Campi di portafoglio rifiutati'));
+    }
+
+    public function test_health_is_limited_to_60_per_minute_per_ip(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson('/v1/health');
+        }
+        $this->getJson('/v1/health')->assertStatus(429);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])->getJson('/v1/health')->assertSuccessful();
+    }
+
+    public function test_an_empty_log_stack_variable_means_daily(): void
+    {
+        $nome = 'LOG_STACK';
+        $salvate = [getenv($nome), $_ENV[$nome] ?? null, $_SERVER[$nome] ?? null];
+        putenv("$nome=");
+        $_ENV[$nome] = $_SERVER[$nome] = '';
+        try {
+            $config = require base_path('config/logging.php');
+        } finally {
+            $salvate[0] === false ? putenv($nome) : putenv("$nome={$salvate[0]}");
+            $salvate[1] === null ? $this->dimentica($_ENV, $nome) : $_ENV[$nome] = $salvate[1];
+            $salvate[2] === null ? $this->dimentica($_SERVER, $nome) : $_SERVER[$nome] = $salvate[2];
+        }
+
+        $this->assertSame(['daily'], $config['channels']['stack']['channels']);
+    }
+
+    private function dimentica(array &$a, string $k): void
+    {
+        unset($a[$k]);
+    }
 }

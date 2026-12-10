@@ -28,6 +28,8 @@ return [
     'code_mail_hourly_cap' => filter_var(env('STO_CODE_MAIL_HOURLY_CAP'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 100,
     // Allarme: codici sbagliati in un'ora (accesso e cancellazione) oltre i quali si registra un solo errore all'ora.
     'verify_fail_alert' => filter_var(env('STO_VERIFY_FAIL_ALERT'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 200,
+    // Righe di log di sicurezza (429, campi di portafoglio rifiutati) al massimo in un'ora; oltre, una sola riga di sospensione (R47).
+    'security_log_hourly_cap' => filter_var(env('STO_SECURITY_LOG_HOURLY_CAP'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 300,
     'lead_source' => env('STO_LEAD_SOURCE') ?: 'App',
     // Aggiornamento obbligatorio dell'app (R38): versione minima x.y.z accettata; vuoto = controllo spento.
     'min_app_version' => env('STO_MIN_APP_VERSION') ?: '',

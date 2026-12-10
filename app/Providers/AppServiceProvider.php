@@ -50,6 +50,9 @@ class AppServiceProvider extends ServiceProvider
             ($rete = ChiaveLimiter::perIp48($request->ip())) ? Limit::perHour(120)->by($rete) : null,
         ]));
 
+        // Controllo di salute: 60 al minuto per IP (senza limite ogni richiesta con un campo vietato scriverebbe nel log).
+        RateLimiter::for('health', fn (Request $request) => Limit::perMinute(60)->by(ChiaveLimiter::perIp($request->ip())));
+
         // Creazione di installazioni anonime: 10 all'ora per IP.
         RateLimiter::for('installations', fn (Request $request) => Limit::perHour(10)->by(ChiaveLimiter::perIp($request->ip())));
 

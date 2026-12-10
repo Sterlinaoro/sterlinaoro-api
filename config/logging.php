@@ -55,7 +55,7 @@ return [
 
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', (string) env('LOG_STACK', 'daily')),
+            'channels' => explode(',', (string) (env('LOG_STACK') ?: 'daily')),
             'tap' => [MaskEmails::class],
             'ignore_exceptions' => false,
         ],

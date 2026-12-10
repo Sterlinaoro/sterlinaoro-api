@@ -12,6 +12,7 @@ class ConfigIntegerSettingsTest extends TestCase
         'STO_TOKEN_IDLE_DAYS' => ['token_idle_days', 180],
         'STO_CODE_MAIL_HOURLY_CAP' => ['code_mail_hourly_cap', 100],
         'STO_VERIFY_FAIL_ALERT' => ['verify_fail_alert', 200],
+        'STO_SECURITY_LOG_HOURLY_CAP' => ['security_log_hourly_cap', 300],
     ];
 
     protected function tearDown(): void

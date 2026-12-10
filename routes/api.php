@@ -10,7 +10,7 @@ use App\Http\Controllers\QuoteRequestController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
-    Route::get('/health', HealthController::class);
+    Route::get('/health', HealthController::class)->middleware('throttle:health');
 
     Route::post('/auth/code', [AuthController::class, 'code'])->middleware('throttle:auth-code');
     Route::post('/auth/verify', [AuthController::class, 'verify'])->middleware('throttle:auth-verify');

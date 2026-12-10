@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -17,11 +18,29 @@ class LogSicurezza
         return substr(ChiaveLimiter::per('log-ip', $ip ?? 'sconosciuto'), 0, 16);
     }
 
+    /**
+     * Al massimo una riga al minuto per (messaggio, rotta, IP) e un tetto orario complessivo (STO_SECURITY_LOG_HOURLY_CAP):
+     * un attacco non puo riempire il disco. Oltre il tetto niente righe, tranne una sola all'ora che lo dice (R47).
+     */
     public static function avviso(string $messaggio, Request $request, array $contesto = []): void
     {
-        Log::warning($messaggio, [
-            'rotta' => $request->route()?->uri() ?? 'sconosciuta',
-            'ip_hmac' => self::ipHmac($request->ip()),
-        ] + $contesto);
+        $rotta = $request->route()?->uri() ?? 'sconosciuta';
+        $ip = self::ipHmac($request->ip());
+
+        if (! Cache::add('log-sicurezza:'.hash('sha256', $messaggio.'|'.$rotta.'|'.$ip), 1, 60)) {
+            return;
+        }
+
+        $tetto = (int) config('sterlinaoro.security_log_hourly_cap');
+        [$scritte, $sospendi] = ContatoreOrario::incrementa('log-sicurezza', $tetto);
+        if ($scritte > $tetto) {
+            if ($sospendi) {
+                Log::warning("Avvisi di sicurezza sospesi fino all'ora successiva", ['tetto' => $tetto]);
+            }
+
+            return;
+        }
+
+        Log::warning($messaggio, ['rotta' => $rotta, 'ip_hmac' => $ip] + $contesto);
     }
 }
