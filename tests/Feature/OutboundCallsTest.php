@@ -3,13 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Prices\WordPressPriceClient;
 use App\Push\ExpoPushClient;
 use App\Push\PushUnavailableException;
+use App\Support\CacheNegativa;
 use App\Zoho\ZohoLeadClient;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -172,6 +176,50 @@ class OutboundCallsTest extends TestCase
         $this->withToken($t)->getJson('/v1/prices/history?period=24h')->assertStatus(503);
 
         Http::assertSentCount(2);
+    }
+
+    public function test_price_history_warns_once_per_failure_not_on_every_request_in_the_window(): void
+    {
+        Http::fake(['wp.test/*' => Http::response('down', 502)]);
+        $storico = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$storico) {
+            $storico[] = $e->message;
+        });
+        $client = app(WordPressPriceClient::class);
+
+        $this->assertSame([], $client->history('24h'));
+        $dopoIlPrimo = count(array_filter($storico, fn ($m) => str_contains($m, '(storico)')));
+        $this->assertSame([], $client->history('24h'));
+        $this->assertSame([], $client->history('1w'));
+
+        $this->assertSame(1, $dopoIlPrimo);
+        $this->assertCount(1, array_filter($storico, fn ($m) => str_contains($m, '(storico)')), 'nessun warning nella finestra');
+        Http::assertSentCount(1);
+
+        // Finita la finestra, un nuovo errore si registra di nuovo.
+        $this->travel(61)->seconds();
+        $client->history('24h');
+        $this->assertCount(2, array_filter($storico, fn ($m) => str_contains($m, '(storico)')));
+    }
+
+    public function test_negative_cache_window_is_the_shared_60_seconds(): void
+    {
+        $this->assertSame(60, CacheNegativa::SECONDI);
+    }
+
+    public function test_expo_redirect_with_an_expo_shaped_body_is_still_unavailable(): void
+    {
+        // Un 3xx con corpo in forma Expo non deve essere classificato come rifiuto del messaggio.
+        Http::fake(['exp.host/*' => Http::response(['errors' => [['code' => 'X', 'message' => 'x']]], 302, ['Location' => 'http://evil.test/x']),
+            '*' => Http::response('x')]);
+
+        try {
+            app(ExpoPushClient::class)->send([['to' => 'ExponentPushToken[a]'], ['to' => 'ExponentPushToken[b]']]);
+            $this->fail('Attesa PushUnavailableException');
+        } catch (PushUnavailableException) {
+            $this->assertNothingSentToEvil();
+            Http::assertSentCount(1); // nessun fallback ai singoli messaggi
+        }
     }
 
     public function test_catalog_and_history_negative_caches_are_independent(): void

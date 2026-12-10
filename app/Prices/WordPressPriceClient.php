@@ -2,9 +2,9 @@
 
 namespace App\Prices;
 
+use App\Support\CacheNegativa;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -13,10 +13,8 @@ class WordPressPriceClient
 {
     private const FUTURE_TOLERANCE_MINUTES = 5;
 
-    /** Dopo un errore di WordPress sullo storico (rete, timeout, risposta non riuscita) per 60 secondi non lo si richiama. */
+    /** Chiave della cache negativa dello storico: dopo un errore di WordPress la chiamata sta in pausa (CacheNegativa). */
     private const HISTORY_NEGATIVE_KEY = 'wp.errore.storico';
-
-    private const NEGATIVE_TTL_SECONDS = 60;
 
     public function latest(): ?PricePoint
     {
@@ -38,6 +36,11 @@ class WordPressPriceClient
      */
     public function history(string $period): array
     {
+        // In pausa dopo un errore: WordPress non si chiama e non si registra altro (l'errore e' gia nel log).
+        if (CacheNegativa::attiva(self::HISTORY_NEGATIVE_KEY)) {
+            return [];
+        }
+
         $json = $this->get('/wp-json/gold-prices/v1/minute/eur/'.rawurlencode($period), self::HISTORY_NEGATIVE_KEY);
         $rows = is_array($json) ? ($json['results'] ?? null) : null;
 
@@ -61,10 +64,6 @@ class WordPressPriceClient
     /** @param  string|null  $negativeKey chiave della cache negativa di questo tipo di chiamata (null: nessuna) */
     private function get(string $path, ?string $negativeKey): ?array
     {
-        if ($negativeKey !== null && Cache::has($negativeKey)) {
-            return null;
-        }
-
         $base = rtrim((string) config('sterlinaoro.wp_base_url'), '/');
 
         try {
@@ -73,14 +72,14 @@ class WordPressPriceClient
         } catch (Throwable $e) {
             Log::warning('prezzo non valido: richiesta a WordPress fallita', ['errore' => $e::class]);
             if ($negativeKey !== null) {
-                Cache::put($negativeKey, true, self::NEGATIVE_TTL_SECONDS);
+                CacheNegativa::segna($negativeKey);
             }
 
             return null;
         }
 
         if (! $response->successful() && $negativeKey !== null) {
-            Cache::put($negativeKey, true, self::NEGATIVE_TTL_SECONDS);
+            CacheNegativa::segna($negativeKey);
         }
 
         return is_array($json) ? $json : null;

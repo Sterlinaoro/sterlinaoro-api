@@ -752,11 +752,18 @@ class ThresholdCheckerTest extends TestCase
         $bad = Http::response($this->expoError('INVALID_PAYLOAD'), 400);
         $this->fakeChunkRejectedThenSingles([$bad, $bad, $bad]);
         $this->many(3);
+        $logs = new ArrayObject;
+        Event::listen(MessageLogged::class, fn (MessageLogged $e) => $logs->append([$e->level, $e->message, $e->context]));
 
         $this->assertSame(0, $this->run_(111.00));
 
         $this->assertNothingRetired(3);
         Http::assertSentCount(4);
+        // Il riepilogo di Expo Push: tutti i messaggi non inviati, nessuno rifiutato (nessuna prova).
+        $riepiloghi = array_values(array_filter($logs->getArrayCopy(), fn ($l) => $l[0] === 'warning' && isset($l[2]['non_inviati'])));
+        $this->assertCount(1, $riepiloghi);
+        $this->assertSame(3, $riepiloghi[0][2]['non_inviati']);
+        $this->assertSame(0, $riepiloghi[0][2]['rifiutati']);
     }
 
     public function test_reject_without_evidence_on_a_single_message_keeps_the_token(): void

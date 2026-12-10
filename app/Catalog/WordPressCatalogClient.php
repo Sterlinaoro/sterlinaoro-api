@@ -2,18 +2,16 @@
 
 namespace App\Catalog;
 
+use App\Support\CacheNegativa;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class WordPressCatalogClient
 {
-    /** Dopo un errore di WordPress (rete, timeout, risposta non riuscita) per 60 secondi non lo si richiama. */
+    /** Chiave della cache negativa: dopo un errore di WordPress la chiamata sta in pausa (CacheNegativa). */
     private const NEGATIVE_KEY = 'wp.errore.catalogo';
-
-    private const NEGATIVE_TTL_SECONDS = 60;
 
     /**
      * @return array<string, mixed>|null il payload validato, null se la risposta non è valida
@@ -27,7 +25,7 @@ class WordPressCatalogClient
             return null;
         }
 
-        if (Cache::has(self::NEGATIVE_KEY)) {
+        if (CacheNegativa::attiva(self::NEGATIVE_KEY)) {
             return null;
         }
 
@@ -37,14 +35,14 @@ class WordPressCatalogClient
             $response = $this->http($key)->get($base.'/wp-json/sto-app/v1/catalogo');
         } catch (Throwable $e) {
             Log::warning('catalogo: richiesta a WordPress fallita', ['errore' => $e::class]);
-            Cache::put(self::NEGATIVE_KEY, true, self::NEGATIVE_TTL_SECONDS);
+            CacheNegativa::segna(self::NEGATIVE_KEY);
 
             return null;
         }
 
         if (! $response->successful()) {
             Log::warning('catalogo: risposta di WordPress non riuscita', ['status' => $response->status()]);
-            Cache::put(self::NEGATIVE_KEY, true, self::NEGATIVE_TTL_SECONDS);
+            CacheNegativa::segna(self::NEGATIVE_KEY);
 
             return null;
         }
