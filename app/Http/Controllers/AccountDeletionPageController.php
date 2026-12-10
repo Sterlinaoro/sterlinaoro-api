@@ -27,12 +27,12 @@ class AccountDeletionPageController extends Controller
     {
         $email = LoginCodeService::normalize($request->input('email'));
 
-        if (Validator::make(['email' => $email], ['email' => ['required', 'email', 'max:254']])->fails()) {
+        if (Validator::make(['email' => $email], ['email' => ['required', 'email:rfc,filter', 'max:254']])->fails()) {
             return view('cancella-account', ['step' => 'email', 'error' => 'Inserisci un indirizzo email valido.']);
         }
 
         // Tetto di errori raggiunto per l'email: stessa pagina 429 del middleware throttle.
-        if ($this->codes->isLocked($email)) {
+        if ($this->codes->isLocked($email, LoginCodeService::SCOPO_CANCELLAZIONE)) {
             throw new ThrottleRequestsException('Too Many Attempts.');
         }
 
@@ -40,6 +40,8 @@ class AccountDeletionPageController extends Controller
         // per accedere dall'API.
         $richiesta = LoginCodeService::nuovaRichiesta();
         $request->session()->put(self::SESSION_RICHIESTA, $richiesta);
+        // Nuovo id di sessione: una sessione fissata dall'esterno non puo sovrascrivere la richiesta di un altro.
+        $request->session()->migrate(true);
 
         // Risposta identica sia che l'account esista sia che non esista, e stesso lavoro nella richiesta: un solo
         // inserimento in coda. Ricerca, codice e invio mail li fa il job (scheduler), niente canale temporale.
@@ -58,11 +60,16 @@ class AccountDeletionPageController extends Controller
         $code = $request->input('codice');
         $code = is_string($code) ? trim($code) : '';
 
+        // Email non valida (anche non ASCII): nessun lavoro sul database, stesso messaggio degli altri errori.
+        if (Validator::make(['email' => $email], ['email' => ['required', 'email:rfc,filter', 'max:254']])->fails()) {
+            return view('cancella-account', ['step' => 'code', 'email' => $email, 'error' => 'Codice non valido o scaduto.']);
+        }
+
         // Stesso lavoro sul database che l'account esista o no: verifica del codice e ricerca, poi la decisione.
         // Verifica senza consumo: se l'account si cancella, DeleteAccount elimina anche i codici dell'email.
         // La richiesta si legge solo dalla sessione, mai dal form.
         $richiesta = $request->session()->get(self::SESSION_RICHIESTA);
-        $valid = is_string($richiesta) && $this->codes->verify($email, $richiesta, $code, consume: false);
+        $valid = is_string($richiesta) && $this->codes->verify($email, $richiesta, LoginCodeService::SCOPO_CANCELLAZIONE, $code, consume: false);
         $user = User::where('email', $email)->first();
 
         if (! $user || ! $valid) {

@@ -181,11 +181,12 @@ class AccountDeletionPageTest extends TestCase
             $this->assertGreaterThan(0, RateLimiter::attempts($chiaveThrottle));
             RateLimiter::clear($chiaveThrottle);
 
-            // Tetto raggiunto allo stesso modo per entrambe: 429 su entrambe le richieste di codice.
+            // Tetto raggiunto allo stesso modo per entrambe: 429 sulla richiesta di codice della pagina.
             $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.(++$ip)])
                 ->post('/cancella-account/codice', ['email' => $email])->assertStatus(429);
+            // Il tetto della pagina e' solo della pagina: l'accesso dall'app resta possibile, in entrambi i casi.
             $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.(++$ip)])
-                ->postJson('/v1/auth/code', ['email' => $email])->assertStatus(429);
+                ->postJson('/v1/auth/code', ['email' => $email])->assertStatus(202);
         }
     }
 

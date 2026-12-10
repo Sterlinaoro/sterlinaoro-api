@@ -18,7 +18,7 @@ class AuthController extends Controller
         $email = $this->validatedEmail($request);
 
         // Tetto di errori raggiunto: stessa risposta 429 del middleware throttle.
-        if ($this->codes->isLocked($email)) {
+        if ($this->codes->isLocked($email, LoginCodeService::SCOPO_ACCESSO)) {
             throw new ThrottleRequestsException('Too Many Attempts.');
         }
 
@@ -38,7 +38,7 @@ class AuthController extends Controller
         }
 
         // Controllo senza consumare: se manca il consenso ai termini il codice resta valido.
-        if (! $this->codes->verify($email, $richiesta, (string) $request->input('codice'), consume: false)) {
+        if (! $this->codes->verify($email, $richiesta, LoginCodeService::SCOPO_ACCESSO, (string) $request->input('codice'), consume: false)) {
             return response()->json(['error' => 'codice_non_valido'], 422);
         }
 
@@ -58,7 +58,7 @@ class AuthController extends Controller
             }
         }
 
-        $this->codes->consume($email);
+        $this->codes->consume($email, LoginCodeService::SCOPO_ACCESSO);
         $user->forceFill(['last_seen_at' => now()])->save();
 
         return response()->json([
@@ -72,7 +72,7 @@ class AuthController extends Controller
         $request->merge(['email' => LoginCodeService::normalize($request->input('email'))]);
         // S-28 (testo approvato il 9/12): lo stesso messaggio per email mancante, non valida o troppo lunga.
         $invalid = 'Inserisci un indirizzo email valido.';
-        $request->validate(['email' => ['required', 'email', 'max:254']], [
+        $request->validate(['email' => ['required', 'email:rfc,filter', 'max:254']], [
             'email.required' => $invalid,
             'email.email' => $invalid,
             'email.max' => $invalid,
