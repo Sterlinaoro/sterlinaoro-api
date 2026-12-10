@@ -5,67 +5,106 @@ namespace Tests\Unit;
 use PHPUnit\Framework\TestCase;
 
 /**
- * S12: la cartella dei backup del rilascio WordPress sta sotto uploads (raggiungibile via web): lo script la
- * protegge ogni volta che la usa. Qui solo prove statiche e la funzione di protezione eseguita su una cartella
- * temporanea; lo script intero non gira mai (agisce sul WordPress di produzione).
+ * S12 (R48): i backup del rilascio WordPress stanno in ~/sto-backups/<ambiente>/, fuori da public_html: sotto uploads il
+ * server web serve i file statici senza leggere .htaccess. La prova lancia lo script su una HOME temporanea (mai sul
+ * server): apply e rollback con un file di testo.
  */
 class DeployScriptBackupFolderTest extends TestCase
 {
     private const SCRIPT = __DIR__.'/../../wordpress/deploy/sto-n52-deploy.sh';
+
+    private string $home = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        exec('bash -c "echo ok" 2>&1', $out, $code);
+        if ($code !== 0) {
+            $this->markTestSkipped('bash non disponibile');
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->home !== '' && is_dir($this->home)) {
+            $this->rimuovi($this->home);
+        }
+        parent::tearDown();
+    }
+
+    private function rimuovi(string $dir): void
+    {
+        foreach (scandir($dir) as $voce) {
+            if ($voce === '.' || $voce === '..') {
+                continue;
+            }
+            is_dir("$dir/$voce") && ! is_link("$dir/$voce") ? $this->rimuovi("$dir/$voce") : @unlink("$dir/$voce");
+        }
+        @rmdir($dir);
+    }
 
     private function script(): string
     {
         return (string) file_get_contents(self::SCRIPT);
     }
 
+    /** @return array{0: int, 1: string} codice e output */
+    private function esegui(array $argomenti): array
+    {
+        $cmd = 'bash '.escapeshellarg(self::SCRIPT).' '.implode(' ', array_map('escapeshellarg', $argomenti));
+        $processo = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipe, null, ['HOME' => $this->home, 'PATH' => getenv('PATH')]);
+        $out = stream_get_contents($pipe[1]);
+        fclose($pipe[1]);
+
+        return [proc_close($processo), $out];
+    }
+
     public function test_script_passes_bash_syntax_check(): void
     {
-        $out = [];
         exec('bash -n '.escapeshellarg(self::SCRIPT).' 2>&1', $out, $code);
 
         $this->assertSame(0, $code, implode("\n", $out));
     }
 
-    public function test_the_folder_is_protected_before_a_backup_is_written_and_on_rollback(): void
+    public function test_the_script_no_longer_mentions_a_backup_folder_under_uploads(): void
     {
-        $s = $this->script();
-
-        $this->assertStringContainsString('Require all denied', $s);
-        $this->assertStringContainsString('index.html', $s);
-
-        // Ogni punto che usa la cartella chiama prima la protezione.
-        $this->assertSame(2, substr_count($s, "\nproteggi_backup\n") + substr_count($s, "\n\tproteggi_backup\n"));
-        $this->assertLessThan(strpos($s, 'mkdir -p "$B/files"'), strpos($s, 'proteggi_backup', strpos($s, 'TS=$(date')));
+        $this->assertStringNotContainsString('uploads/sto-backups', $this->script());
+        $this->assertStringContainsString('BK="$HOME/sto-backups/$ENV"', $this->script());
     }
 
-    public function test_protection_function_creates_folder_htaccess_and_index_without_overwriting(): void
+    public function test_apply_and_rollback_use_a_backup_folder_outside_public_html(): void
     {
-        $s = $this->script();
-        $this->assertSame(1, preg_match('/^proteggi_backup\(\) \{.*?^\}$/ms', $s, $m), 'funzione proteggi_backup mancante');
+        $this->home = str_replace('\\', '/', sys_get_temp_dir()).'/sto-deploy-'.bin2hex(random_bytes(4));
+        $env = 'sterlinaoro.it';
+        $wpc = "{$this->home}/www/$env/public_html/wp-content";
+        $payload = "{$this->home}/sto-n52-payload/deploy";
+        mkdir("$wpc/mu-plugins", 0777, true);
+        mkdir("$payload/releases/D9/wp-content/mu-plugins", 0777, true);
+        file_put_contents("$wpc/mu-plugins/prova.txt", "vecchio\n");
+        file_put_contents("$payload/releases/D9/wp-content/mu-plugins/prova.txt", "nuovo\n");
+        file_put_contents("$payload/D9.manifest", 'mu-plugins/prova.txt '.md5("vecchio\n").' '.md5("nuovo\n")."\n");
 
-        $tmp = sys_get_temp_dir().'/sto-deploy-test-'.bin2hex(random_bytes(4));
-        mkdir($tmp, 0777, true);
-        // Su Windows escapeshellarg toglie le virgolette: lo snippet passa da un file.
-        $snippet = $tmp.'/prova.sh';
-        file_put_contents($snippet, 'WPC="$1"'."\n".$m[0]."\nproteggi_backup\nproteggi_backup\n");
-        $cmd = 'bash '.escapeshellarg($snippet).' '.escapeshellarg($tmp).' 2>&1';
-        exec($cmd, $out, $code);
+        [$codice, $out] = $this->esegui([$env, 'D9', 'apply']);
 
-        $dir = $tmp.'/uploads/sto-backups';
-        $this->assertSame(0, $code, implode("\n", $out));
-        $this->assertSame("Require all denied\n", file_get_contents($dir.'/.htaccess'));
-        $this->assertSame('', file_get_contents($dir.'/index.html'));
+        $this->assertSame(0, $codice, $out);
+        $this->assertSame("nuovo\n", file_get_contents("$wpc/mu-plugins/prova.txt"));
+        $cartelle = glob("{$this->home}/sto-backups/$env/n52-D9-sterlinaoro-*");
+        $this->assertCount(1, $cartelle, $out);
+        $this->assertSame("vecchio\n", file_get_contents($cartelle[0].'/files/mu-plugins/prova.txt'));
+        $this->assertFileExists($cartelle[0].'/NEW-FILES.txt');
+        $this->assertDirectoryDoesNotExist("$wpc/uploads/sto-backups");
+        $this->assertStringStartsNotWith("{$this->home}/www/", $cartelle[0]);
 
-        // Un .htaccess già presente non si sovrascrive.
-        file_put_contents($dir.'/.htaccess', "gia presente\n");
-        exec($cmd, $out, $code);
-        $this->assertSame("gia presente\n", file_get_contents($dir.'/.htaccess'));
+        // Il percorso come lo vede lo script (su Windows bash traduce la HOME): lo stampa lui stesso.
+        $this->assertSame(1, preg_match('/^backup: (.+)$/m', $out, $m), $out);
+        [$codice, $out] = $this->esegui([$env, 'D9', 'rollback', trim($m[1])]);
 
-        @unlink($snippet);
-        @unlink($dir.'/.htaccess');
-        @unlink($dir.'/index.html');
-        @rmdir($dir);
-        @rmdir($tmp.'/uploads');
-        @rmdir($tmp);
+        $this->assertSame(0, $codice, $out);
+        $this->assertSame("vecchio\n", file_get_contents("$wpc/mu-plugins/prova.txt"));
+
+        // Un percorso di backup sotto public_html non e' accettato dal rollback.
+        mkdir("$wpc/uploads/sto-backups/n52-D9-x", 0777, true);
+        [$codice] = $this->esegui([$env, 'D9', 'rollback', "$wpc/uploads/sto-backups/n52-D9-x"]);
+        $this->assertSame(1, $codice);
     }
 }
