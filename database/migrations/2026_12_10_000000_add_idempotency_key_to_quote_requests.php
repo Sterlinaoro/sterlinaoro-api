@@ -21,7 +21,10 @@ return new class extends Migration
         Schema::table('quote_requests', function (Blueprint $table) {
             // Su MySQL l'indice unico (user_id, ...) puo aver sostituito l'indice implicito della chiave esterna
             // user_id: senza questo indice dropUnique fallirebbe (errore 1553, indice richiesto dalla FK).
-            $table->index('user_id');
+            // Solo se manca: un secondo ciclo rollback/migrate non deve ricreare l'indice lasciato dal primo rollback.
+            if (! Schema::hasIndex('quote_requests', ['user_id'])) {
+                $table->index('user_id');
+            }
             $table->dropUnique(['user_id', 'idempotency_key_hash']);
             $table->dropColumn('idempotency_key_hash');
         });
