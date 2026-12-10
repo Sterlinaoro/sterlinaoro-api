@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Quotes\QuoteNotificationMail;
+use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -75,6 +76,30 @@ class QuoteControlCharactersTest extends TestCase
     public function test_telefono_with_a_newline_is_rejected(): void
     {
         $this->quote(['telefono' => "+39 333\n1234567"])->assertStatus(422)->assertJsonValidationErrors('telefono');
+    }
+
+    /**
+     * In PCRE `$` accetta un `\n` finale. TrimStrings lo toglierebbe prima della convalida: qui lo si spegne, così la
+     * prova non dipende da quel middleware (la regola deve reggere da sola).
+     */
+    #[DataProvider('trailingNewlineFields')]
+    public function test_a_trailing_newline_is_rejected_without_trim_strings(string $campo, string $valore, ?array $voci): void
+    {
+        $this->withoutMiddleware(TrimStrings::class);
+
+        $this->quote([$campo => $valore], $voci)->assertStatus(422)->assertJsonValidationErrors($campo);
+        Mail::assertNothingSent();
+    }
+
+    public static function trailingNewlineFields(): array
+    {
+        return [
+            'nome' => ['nome', "Mario\n", null],
+            'cognome' => ['cognome', "Rossi\n", null],
+            'citta' => ['citta', "Roma\n", null],
+            'telefono' => ['telefono', "+39 3331234567\n", null],
+            'descrizione' => ['voci.0.descrizione', "Sterlina\n", [['descrizione' => "Sterlina\n", 'quantita' => 1]]],
+        ];
     }
 
     public function test_single_line_fields_keep_accents_and_punctuation(): void

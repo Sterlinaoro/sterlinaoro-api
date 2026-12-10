@@ -17,11 +17,11 @@ class QuoteRequestController extends Controller
 {
     /**
      * S9 (R42): nessun carattere di controllo (a capo compreso) nei campi su una riga; nel testo libero resta ammesso
-     * solo \n (0x0A). Regola `regex` e non `not_regex`: il messaggio generico di `regex` e' gia in lang/it/validation.php.
+     * solo \n (0x0A). \z e non $: in PCRE $ accetta anche un \n finale. Regola `regex` e non `not_regex`: il messaggio generico di `regex` e' gia in lang/it/validation.php.
      */
-    private const UNA_RIGA = '/^[^\x00-\x1F\x7F]*$/';
+    private const UNA_RIGA = '/^[^\x00-\x1F\x7F]*\z/';
 
-    private const SOLO_A_CAPO = '/^[^\x00-\x09\x0B-\x1F\x7F]*$/';
+    private const SOLO_A_CAPO = '/^[^\x00-\x09\x0B-\x1F\x7F]*\z/';
 
     public function store(Request $request, ZohoLeadClient $zoho): JsonResponse
     {
@@ -35,7 +35,7 @@ class QuoteRequestController extends Controller
         }
 
         $data = $request->validate([
-            'idempotency_key' => ['nullable', 'regex:/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i'],
+            'idempotency_key' => ['nullable', 'regex:/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i'],
             'tipo' => ['required', 'in:vendo,compro'],
             'voci' => ['nullable', 'array', 'max:30'],
             'voci.*.descrizione' => ['required', 'string', 'max:120', 'regex:'.self::UNA_RIGA],
@@ -44,7 +44,7 @@ class QuoteRequestController extends Controller
             'testo_libero' => ['nullable', 'string', 'max:1000', 'regex:'.self::SOLO_A_CAPO],
             'nome' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
             'cognome' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
-            'telefono' => ['required', 'regex:/^[0-9 +]{6,20}$/'],
+            'telefono' => ['required', 'regex:/^[0-9 +]{6,20}\z/'],
             'citta' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
             'consenso' => ['accepted'],
         ], [
