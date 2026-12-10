@@ -68,7 +68,7 @@ class ReviewAccessTest extends TestCase
         $this->assertSame(0, User::count());
     }
 
-    public function test_review_email_gets_no_email_and_the_usual_response(): void
+    public function test_review_email_gets_the_usual_response_row_and_mail(): void
     {
         $this->enableReview();
         Mail::fake();
@@ -86,8 +86,9 @@ class ReviewAccessTest extends TestCase
         $maschera = fn ($r) => str_replace($r->json('richiesta'), 'RICHIESTA', $r->getContent());
         $this->assertSame($normal->getStatusCode(), $review->getStatusCode());
         $this->assertSame($maschera($normal), $maschera($review));
-        Mail::assertNothingSent();
-        $this->assertSame(0, DB::table('login_codes')->count());
+        // R45: stesso percorso di un'email normale, riga e invio compresi (la casella e' nostra).
+        Mail::assertSentCount(1);
+        $this->assertSame(1, DB::table('login_codes')->count());
     }
 
     public function test_review_email_gets_no_email_from_account_deletion_page(): void
@@ -169,7 +170,8 @@ class ReviewAccessTest extends TestCase
             $this->verify(self::EMAIL, self::CODE)->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
             $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
 
-            Mail::assertNothingSent();
+            // Hash non valido ma configurato: la richiesta del codice segue il percorso normale (R45).
+            Mail::assertSentCount(1);
             $this->assertSame(0, User::count());
             $dump = implode("
 ", $logged);

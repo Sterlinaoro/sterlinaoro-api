@@ -3,10 +3,9 @@
 namespace Tests\Feature;
 
 use App\Auth\ReviewAccess;
-use App\Jobs\SendLoginCode;
+use App\Mail\LoginCodeMail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -83,26 +82,33 @@ class ReviewAccessHardeningTest extends TestCase
         $this->assertFalse(password_verify('123456', ReviewAccess::HASH_FISSO));
     }
 
-    public function test_auth_code_queues_the_same_job_for_review_and_normal_emails(): void
-    {
-        Bus::fake([SendLoginCode::class]);
-
-        $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])->assertStatus(202);
-        $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
-
-        $this->assertCount(2, Bus::dispatchedAfterResponse(SendLoginCode::class));
-    }
-
-    public function test_the_job_sends_nothing_for_review_and_a_code_for_normal_emails(): void
+    public function test_auth_code_for_review_follows_the_normal_path_row_and_mail(): void
     {
         Mail::fake();
 
-        $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
-        Mail::assertNothingSent();
-        $this->assertSame(0, DB::table('login_codes')->count());
-
         $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])->assertStatus(202);
-        Mail::assertSentCount(1);
+        $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
+
+        // Stesso lavoro: una riga e una LoginCodeMail per ciascuno, anche per l'email dei revisori.
+        $this->assertSame(2, DB::table('login_codes')->count());
+        $this->assertSame(1, DB::table('login_codes')->where('email', self::EMAIL)->count());
+        Mail::assertSent(LoginCodeMail::class, 2);
+        Mail::assertSent(LoginCodeMail::class, fn ($m) => $m->hasTo(self::EMAIL));
+    }
+
+    public function test_review_email_signs_in_only_with_the_fixed_code_not_the_emailed_one(): void
+    {
+        Mail::fake();
+        $richiesta = $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202)->json('richiesta');
+        $inviato = Mail::sent(LoginCodeMail::class)->first()->code;
+        $this->assertNotSame(self::CODE, $inviato);
+
+        $this->postJson('/v1/auth/verify', ['email' => self::EMAIL, 'richiesta' => $richiesta, 'codice' => $inviato, 'accetto_termini' => true])
+            ->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
+        $this->assertSame(0, User::count());
+
+        $this->postJson('/v1/auth/verify', ['email' => self::EMAIL, 'richiesta' => $richiesta, 'codice' => self::CODE, 'accetto_termini' => true])
+            ->assertOk();
     }
 
     public function test_invalid_hash_warning_is_logged_once_per_window(): void

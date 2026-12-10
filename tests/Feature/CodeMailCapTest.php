@@ -55,22 +55,23 @@ class CodeMailCapTest extends TestCase
         $this->assertSame([['Tetto orario dei codici raggiunto', ['tetto' => 2]]], $avvisi);
     }
 
-    public function test_login_and_deletion_codes_share_the_cap_and_review_is_excluded(): void
+    public function test_login_deletion_and_review_codes_share_the_cap(): void
     {
-        config(['sterlinaoro.code_mail_hourly_cap' => 2, 'sterlinaoro.review_email' => 'revisore@example.it',
+        config(['sterlinaoro.code_mail_hourly_cap' => 3, 'sterlinaoro.review_email' => 'revisore@example.it',
             'sterlinaoro.review_code_hash' => password_hash('482915', PASSWORD_BCRYPT)]);
         Mail::fake();
         User::create(['email' => 'utente@example.it', 'terms_accepted_at' => now()]);
 
-        // L'email dei revisori non parte e non consuma il tetto.
+        // R45: l'email dei revisori parte come le altre e consuma il tetto.
         $this->chiedi('revisore@example.it')->assertStatus(202);
         $this->chiedi('a@example.it')->assertStatus(202);
         (new SendAccountDeletionCode('utente@example.it', str_repeat('a', 32)))->handle(app(LoginCodeService::class));
         $this->chiedi('b@example.it')->assertStatus(202);
 
-        Mail::assertSent(LoginCodeMail::class, 1);
+        Mail::assertSent(LoginCodeMail::class, 2);
+        Mail::assertSent(LoginCodeMail::class, fn ($m) => $m->hasTo('revisore@example.it'));
         Mail::assertSent(AccountDeletionCodeMail::class, 1);
-        Mail::assertSentCount(2);
+        Mail::assertSentCount(3);
     }
 
     public function test_deletion_codes_for_unknown_emails_do_not_use_the_cap(): void

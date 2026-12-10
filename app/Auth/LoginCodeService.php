@@ -2,7 +2,6 @@
 
 namespace App\Auth;
 
-use App\Jobs\SendLoginCode;
 use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Support\ChiaveLimiter;
@@ -68,10 +67,10 @@ class LoginCodeService
      * pagina di cancellazione dell'account (stesso codice e stessa durata, oggetto e testo propri).
      * Con $inviaEmail = false la riga si crea come sempre (codice casuale compreso) ma non parte alcuna email: la pagina
      * di cancellazione lo usa per le email senza account, cosi tetto e lavoro sul database non rivelano se l'account esiste.
-     * Email bloccate dal tetto: nessuna riga e nessuna email, ma si restituisce comunque una richiesta. Revisori: nessuna
-     * riga e nessuna email; per l'accesso si genera comunque il codice e si accoda lo stesso invio (che non manda nulla),
-     * cosi la risposta ha lo stesso percorso e gli stessi tempi di un'email normale.
-     * L'invio dell'accesso avviene dopo la risposta HTTP (SendLoginCode); quello della cancellazione e' gia nel job.
+     * Email bloccate dal tetto: nessuna riga e nessuna email, ma si restituisce comunque una richiesta.
+     * Revisori (R45): per l'accesso stesso percorso di un'email normale, riga e invio sincrono compresi (la casella e' nostra):
+     * i tempi non rivelano l'email dei revisori. La riga scade da sola e verify accetta per loro solo il codice fisso.
+     * Per la cancellazione l'email dei revisori non fa nulla (il lavoro e' gia in un job).
      */
     public function issue(string $email, bool $forDeletion = false, ?string $richiesta = null, bool $inviaEmail = true): string
     {
@@ -79,18 +78,10 @@ class LoginCodeService
         $richiesta ??= self::nuovaRichiesta();
         $scopo = $forDeletion ? self::SCOPO_CANCELLAZIONE : self::SCOPO_ACCESSO;
 
-        $revisore = $this->review->isReviewEmail($email);
-
-        if ($this->isLocked($email, $scopo) || ($revisore && $forDeletion)) {
+        if ($this->isLocked($email, $scopo) || ($forDeletion && $this->review->isReviewEmail($email))) {
             return $richiesta;
         }
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-
-        if ($revisore) {
-            SendLoginCode::dispatchAfterResponse($email, $code);
-
-            return $richiesta;
-        }
 
         DB::transaction(function () use ($email, $code, $richiesta, $scopo) {
             // Si sostituiscono solo i codici del proprio scopo: la pagina non cancella un codice di accesso in corso.
@@ -110,27 +101,18 @@ class LoginCodeService
             return $richiesta;
         }
 
-        if ($forDeletion) {
-            $this->deliver($email, $code, forDeletion: true);
-        } else {
-            SendLoginCode::dispatchAfterResponse($email, $code);
-        }
+        $this->deliver($email, $code, $forDeletion);
 
         return $richiesta;
     }
 
     /**
-     * Punto in cui il codice viene davvero spedito. Nessuna email per i revisori; oltre il tetto orario complessivo
-     * (accesso e cancellazione insieme, R41) nessuna email e un solo avviso con i conteggi, mai email o codici.
+     * Punto in cui il codice viene davvero spedito, durante la richiesta. Oltre il tetto orario complessivo
+     * (accesso e cancellazione insieme, revisori compresi: R41/R45) nessuna email e un solo avviso con i conteggi, mai email o codici.
      */
     public function deliver(string $email, #[\SensitiveParameter] string $code, bool $forDeletion): void
     {
         $email = self::normalize($email);
-
-        if ($this->review->isReviewEmail($email)) {
-            return;
-        }
-
         $tetto = (int) config('sterlinaoro.code_mail_hourly_cap');
 
         if (ContatoreOrario::incrementa('code-mail') > $tetto) {
