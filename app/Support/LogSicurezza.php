@@ -27,7 +27,9 @@ class LogSicurezza
         $rotta = $request->route()?->uri() ?? 'sconosciuta';
         $ip = self::ipHmac($request->ip());
 
-        if (! Cache::add('log-sicurezza:'.hash('sha256', $messaggio.'|'.$rotta.'|'.$ip), 1, 60)) {
+        // La deduplica usa la chiave di rete dei limitatori (IPv4, o /64 per IPv6): ruotare indirizzi nella stessa /64 non moltiplica le righe.
+        $rete = ChiaveLimiter::perIp($request->ip());
+        if (! Cache::add('log-sicurezza:'.hash('sha256', $messaggio.'|'.$rotta.'|'.$rete), 1, 60)) {
             return;
         }
 

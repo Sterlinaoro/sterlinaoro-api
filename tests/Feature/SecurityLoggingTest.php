@@ -244,6 +244,23 @@ class SecurityLoggingTest extends TestCase
         $this->assertCount(4, $this->warnings('Campi di portafoglio rifiutati'));
     }
 
+    public function test_ten_addresses_of_the_same_ipv6_64_write_one_line(): void
+    {
+        // Chi ruota gli indirizzi dentro la propria /64 non deve moltiplicare le righe (e consumare il tetto orario).
+        for ($i = 1; $i <= 10; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => '2001:db8:1:2::'.dechex($i)])->getJson('/v1/health?grammi=1')->assertStatus(422);
+        }
+        $this->assertCount(1, $this->warnings('Campi di portafoglio rifiutati'));
+
+        // Un'altra /64 scrive la sua riga.
+        $this->withServerVariables(['REMOTE_ADDR' => '2001:db8:1:3::1'])->getJson('/v1/health?grammi=1')->assertStatus(422);
+        $righe = $this->warnings('Campi di portafoglio rifiutati');
+        $this->assertCount(2, $righe);
+
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $righe[0][2]['ip_hmac']);
+        $this->assertStringNotContainsString('2001:db8', json_encode($this->warnings()));
+    }
+
     public function test_health_is_limited_to_60_per_minute_per_ip(): void
     {
         for ($i = 0; $i < 60; $i++) {
