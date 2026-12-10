@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Schedule;
 // Orari giornalieri su minuti pari: girano anche con il cron di riserva ogni 2 minuti (docs/rilascio.md §3).
 Schedule::command('prices:import')->everyTwoMinutes()->withoutOverlapping(10);
 Schedule::command('login-codes:prune')->everyFifteenMinutes()->withoutOverlapping(10);
+// Righe scadute di limiter, lock e sessioni (contengono impronte di email e IP): lo store database non le toglie da solo.
+Schedule::command('expired-records:prune')->hourly()->withoutOverlapping(10);
 Schedule::command('installations:prune')->dailyAt('03:00')->withoutOverlapping(10);
 Schedule::command('prices:prune')->dailyAt('03:10')->withoutOverlapping(10);
 
