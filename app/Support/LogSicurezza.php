@@ -19,7 +19,7 @@ class LogSicurezza
     }
 
     /**
-     * Al massimo una riga al minuto per (messaggio, rotta, IP) e un tetto orario complessivo (STO_SECURITY_LOG_HOURLY_CAP):
+     * Al massimo una riga al minuto per (messaggio, rotta, chiave di rete: IPv4, o /64 per IPv6, come ChiaveLimiter::perIp) e un tetto orario complessivo (STO_SECURITY_LOG_HOURLY_CAP):
      * un attacco non puo riempire il disco. Oltre il tetto niente righe, tranne una sola all'ora che lo dice (R47).
      */
     public static function avviso(string $messaggio, Request $request, array $contesto = []): void
