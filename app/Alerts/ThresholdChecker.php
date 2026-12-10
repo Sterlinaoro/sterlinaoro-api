@@ -101,7 +101,7 @@ class ThresholdChecker
 
             return 1;
         }
-        if ($status === 'error' && $error === 'DeviceNotRegistered') {
+        if ($status === 'error' && in_array($error, ['DeviceNotRegistered', ExpoPushClient::REJECTED], true)) {
             // Solo se il codice è ancora quello appena rifiutato (nel frattempo l'app può averne inviato uno nuovo).
             Installation::query()
                 ->whereKey($threshold->installation_id)

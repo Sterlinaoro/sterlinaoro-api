@@ -312,13 +312,15 @@ class ThresholdCheckerTest extends TestCase
         $this->assertNotContains('Controllo soglie interrotto', $logs->getArrayCopy());
     }
 
-    public function test_ticket_count_mismatch_keeps_chunk_active(): void
+    public function test_ticket_count_mismatch_falls_back_to_single_sends(): void
     {
+        // Risposta con un biglietto per due messaggi: blocco rifiutato, si rinvia un messaggio alla volta.
         Http::fake([self::EXPO => Http::response(['data' => $this->oks(1)])]);
         $this->many(2);
 
-        $this->assertSame(0, $this->run_(111.00));
-        $this->assertSame(2, Threshold::where('active', true)->count());
+        $this->assertSame(2, $this->run_(111.00));
+        $this->assertSame(0, Threshold::where('active', true)->count());
+        Http::assertSentCount(3);
     }
 
     public function test_bearer_header_present_when_configured_and_absent_when_empty(): void
@@ -392,5 +394,106 @@ class ThresholdCheckerTest extends TestCase
         Http::assertSent(fn (Request $r) => count($r->data()) === 1 && $r->data()[0]['to'] === $token);
         $this->assertNull(Installation::find($ids[0])->getRawOriginal('push_token'));
         $this->assertSame($token, Installation::find($ids[1])->getRawOriginal('push_token'));
+    }
+
+    /** Expo rifiuta (400) ogni richiesta che contiene il token estraneo; accetta le altre. */
+    private function fakeExpoRejectingForeign(?ArrayObject $sizes = null): void
+    {
+        Http::fake([self::EXPO => function (Request $req) use ($sizes) {
+            $to = array_column($req->data(), 'to');
+            $sizes?->append(count($to));
+
+            return in_array('ExponentPushToken[foreign]', $to, true)
+                ? Http::response(['errors' => [['code' => 'PUSH_TOO_MANY_EXPERIENCE_IDS', 'message' => 'x',
+                    'details' => ['@other/app' => ['ExponentPushToken[foreign]']]]]], 400)
+                : Http::response(['data' => array_map(fn () => ['status' => 'ok', 'id' => 't'], $to)]);
+        }]);
+    }
+
+    public function test_foreign_token_does_not_block_other_alerts(): void
+    {
+        $this->fakeExpoRejectingForeign();
+        $victim = $this->installation('ExponentPushToken[victim]');
+        $vt = $this->threshold($victim, 'max', '110.00');
+        $attacker = $this->installation('ExponentPushToken[foreign]');
+        $at = $this->threshold($attacker, 'max', '10.00');
+
+        $this->assertSame(2, $this->run_(111.00));
+
+        $this->assertFalse($this->reload($vt)->active);
+        $this->assertNotNull($this->reload($vt)->triggered_at);
+        $this->assertSame('ExponentPushToken[victim]', $victim->refresh()->push_token);
+        $this->assertNull($attacker->refresh()->push_token);
+        $this->assertFalse($this->reload($at)->active);
+        $this->assertNotNull($this->reload($at)->triggered_at);
+    }
+
+    public function test_poisoned_first_chunk_does_not_stop_second_chunk(): void
+    {
+        $this->fakeExpoRejectingForeign();
+        $this->many(150);
+        $first = Threshold::orderBy('installation_id')->orderBy('kind')->firstOrFail();
+        Installation::whereKey($first->installation_id)->update(['push_token' => 'ExponentPushToken[foreign]']);
+
+        $this->assertSame(150, $this->run_(111.00));
+
+        $this->assertSame(0, Threshold::where('active', true)->count());
+        $this->assertNull(Installation::find($first->installation_id)->push_token);
+        $this->assertSame(1, Installation::whereNull('push_token')->count());
+    }
+
+    public function test_expo_5xx_still_stops_the_run(): void
+    {
+        Http::fake([self::EXPO => Http::response('down', 503)]);
+        $this->many(150);
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        $this->assertSame(150, Threshold::where('active', true)->count());
+        Http::assertSentCount(1);
+    }
+
+    public function test_single_send_5xx_during_fallback_stops_the_run(): void
+    {
+        $n = 0;
+        Http::fake([self::EXPO => function (Request $req) use (&$n) {
+            $n++;
+            if ($n === 1) {
+                return Http::response(['errors' => [['code' => 'X']]], 400); // blocco rifiutato
+            }
+
+            return $n <= 3 ? Http::response(['data' => [['status' => 'ok']]]) : Http::response('down', 503);
+        }]);
+        $this->many(5);
+
+        // Expo cade a metà fallback: l'eccezione ferma l'intero blocco, le soglie restano attive.
+        $this->assertSame(0, $this->run_(111.00));
+
+        $this->assertSame(5, Threshold::where('active', true)->count());
+        Http::assertSentCount(4);
+    }
+
+    public function test_fallback_logs_counts_only(): void
+    {
+        $logs = new ArrayObject;
+        Event::listen(MessageLogged::class, fn (MessageLogged $e) => $logs->append([$e->level, $e->message, $e->context]));
+        $this->fakeExpoRejectingForeign();
+        $this->threshold($this->installation('ExponentPushToken[victim]'), 'max', '110.00');
+        $attacker = $this->installation('ExponentPushToken[foreign]');
+        $this->threshold($attacker, 'max', '10.00');
+
+        $this->run_(111.00);
+
+        $warnings = array_filter($logs->getArrayCopy(), fn ($l) => $l[0] === 'warning');
+        $this->assertNotEmpty($warnings);
+        $dump = json_encode(array_values($warnings));
+        $this->assertStringNotContainsString('ExponentPushToken', $dump);
+        $this->assertStringNotContainsString('foreign', $dump);
+        $this->assertStringNotContainsString('PUSH_TOO_MANY', $dump);
+        $this->assertStringNotContainsString('@other/app', $dump);
+        $fallback = array_values(array_filter($warnings, fn ($l) => isset($l[2]['dimensione'])));
+        $this->assertCount(1, $fallback);
+        $this->assertSame(2, $fallback[0][2]['dimensione']);
+        $this->assertSame(1, $fallback[0][2]['rifiutati']);
     }
 }
