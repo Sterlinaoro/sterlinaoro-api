@@ -33,5 +33,5 @@ return [
     'min_app_version' => env('STO_MIN_APP_VERSION') ?: '',
     // Solo HTTPS (S6): l'API risponde 403 e la pagina di cancellazione reindirizza. Default: acceso in produzione.
     // Prima di accenderlo su un server verificare che dietro al proxy $request->secure() sia vero (docs/rilascio.md).
-    'require_https' => (bool) env('STO_REQUIRE_HTTPS', env('APP_ENV') === 'production'),
+    'require_https' => ($v = env('STO_REQUIRE_HTTPS')) === null || $v === '' ? env('APP_ENV') === 'production' : (bool) $v,
 ];
