@@ -5,10 +5,13 @@ use App\Http\Middleware\RejectPortfolioFields;
 use App\Http\Middleware\RequireHttps;
 use App\Http\Middleware\RequireMinAppVersion;
 use App\Http\Middleware\SecurityHeaders;
+use App\Support\LogSicurezza;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -33,5 +36,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo(fn () => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // S4: ogni 429 (limitatori e tetti di errori) lascia un warning; la risposta resta quella di sempre.
+        $exceptions->render(function (ThrottleRequestsException $e, Request $request): ?Response {
+            LogSicurezza::avviso('Limite di richieste superato', $request);
+
+            return null;
+        });
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => ! $request->is('cancella-account*'));
     })->create();
