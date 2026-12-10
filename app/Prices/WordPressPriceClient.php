@@ -4,6 +4,7 @@ namespace App\Prices;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -12,9 +13,14 @@ class WordPressPriceClient
 {
     private const FUTURE_TOLERANCE_MINUTES = 5;
 
+    /** Dopo un errore di WordPress sullo storico (rete, timeout, risposta non riuscita) per 60 secondi non lo si richiama. */
+    private const HISTORY_NEGATIVE_KEY = 'wp.errore.storico';
+
+    private const NEGATIVE_TTL_SECONDS = 60;
+
     public function latest(): ?PricePoint
     {
-        $json = $this->get('/wp-json/gold-prices/v1/latest/eur');
+        $json = $this->get('/wp-json/gold-prices/v1/latest/eur', null);
         $r = is_array($json) ? ($json['results'] ?? null) : null;
         $point = is_array($r) ? $this->point($r['time'] ?? null, $r['eur'] ?? null) : null;
 
@@ -32,7 +38,7 @@ class WordPressPriceClient
      */
     public function history(string $period): array
     {
-        $json = $this->get('/wp-json/gold-prices/v1/minute/eur/'.rawurlencode($period));
+        $json = $this->get('/wp-json/gold-prices/v1/minute/eur/'.rawurlencode($period), self::HISTORY_NEGATIVE_KEY);
         $rows = is_array($json) ? ($json['results'] ?? null) : null;
 
         if (($json['success'] ?? null) !== true || ! is_array($rows)) {
@@ -52,8 +58,13 @@ class WordPressPriceClient
         return $out;
     }
 
-    private function get(string $path): ?array
+    /** @param  string|null  $negativeKey chiave della cache negativa di questo tipo di chiamata (null: nessuna) */
+    private function get(string $path, ?string $negativeKey): ?array
     {
+        if ($negativeKey !== null && Cache::has($negativeKey)) {
+            return null;
+        }
+
         $base = rtrim((string) config('sterlinaoro.wp_base_url'), '/');
 
         try {
@@ -61,8 +72,15 @@ class WordPressPriceClient
             $json = $response->successful() ? $response->json() : null;
         } catch (Throwable $e) {
             Log::warning('prezzo non valido: richiesta a WordPress fallita', ['errore' => $e::class]);
+            if ($negativeKey !== null) {
+                Cache::put($negativeKey, true, self::NEGATIVE_TTL_SECONDS);
+            }
 
             return null;
+        }
+
+        if (! $response->successful() && $negativeKey !== null) {
+            Cache::put($negativeKey, true, self::NEGATIVE_TTL_SECONDS);
         }
 
         return is_array($json) ? $json : null;
@@ -70,7 +88,7 @@ class WordPressPriceClient
 
     private function http(): PendingRequest
     {
-        return Http::timeout(10)->withHeaders(['User-Agent' => 'sterlinaoro-api/1.0'])->acceptJson();
+        return Http::timeout(10)->withoutRedirecting()->withHeaders(['User-Agent' => 'sterlinaoro-api/1.0'])->acceptJson();
     }
 
     /**

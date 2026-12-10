@@ -45,6 +45,9 @@ class AppServiceProvider extends ServiceProvider
         // per installazione o per utente legherebbe le richieste a un'identità.
         RateLimiter::for('installation-api', fn (Request $request) => Limit::perMinute(60)->by(ChiaveLimiter::perIp($request->ip())));
 
+        // Rotte con il token dell'account (Sanctum): 60 al minuto per utente. Frena l'amplificazione verso WordPress.
+        RateLimiter::for('account-api', fn (Request $request) => Limit::perMinute(60)->by(ChiaveLimiter::per('user', (string) $request->user()?->id)));
+
         // Richieste di quotazione: 5 all'ora per utente.
         RateLimiter::for('quotes', fn (Request $request) => Limit::perHour(5)->by(ChiaveLimiter::per('user', (string) $request->user()?->id)));
     }

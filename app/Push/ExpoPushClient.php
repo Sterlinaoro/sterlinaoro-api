@@ -19,8 +19,11 @@ class ExpoPushClient
 
     private const MIXED_PROJECTS = 'PUSH_TOO_MANY_EXPERIENCE_IDS';
 
-    /** Segnaposto di un biglietto «autorizzazione negata», deciso a fine send() quando si sa se c'è almeno un ok. */
-    private const AUTH_MARK = ['status' => 'error', 'details' => ['error' => '__auth']];
+    /**
+     * Segnaposto di un rifiuto (401/403 o altro 4xx con corpo Expo) su un gruppo o su un singolo messaggio: lo decide
+     * a fine send() un solo punto, quando si sa se c'è almeno un ok.
+     */
+    private const REFUSAL_MARK = ['status' => 'error', 'details' => ['error' => '__refusal']];
 
     private int $groups = 0;
 
@@ -42,8 +45,8 @@ class ExpoPushClient
             array_push($tickets, ...$this->sendGroup($chunk, true, $fellBack));
         }
 
-        // Un rifiuto per autorizzazione (401/403 su un gruppo o su un singolo) vale come rifiuto del messaggio solo
-        // se in questa stessa chiamata almeno un messaggio è stato consegnato; senza prova non si azzera nulla.
+        // Un rifiuto (401/403 o altro 4xx con corpo Expo, su un gruppo o su un singolo) vale come rifiuto del messaggio
+        // solo se in questa stessa chiamata almeno un messaggio è stato consegnato; senza prova non si azzera nulla.
         $anyOk = false;
         foreach ($tickets as $t) {
             $anyOk = $anyOk || ($t['status'] ?? null) === 'ok';
@@ -51,7 +54,7 @@ class ExpoPushClient
         $rejected = 0;
         $notSent = 0;
         foreach ($tickets as $i => $t) {
-            if ($t === self::AUTH_MARK) {
+            if ($t === self::REFUSAL_MARK) {
                 $tickets[$i] = $anyOk ? $this->rejectedTicket() : $this->notSentTicket();
             }
             $error = $tickets[$i]['details']['error'] ?? null;
@@ -84,7 +87,7 @@ class ExpoPushClient
 
         if ($class === 'auth') {
             // Blocco intero: credenziali o progetto, nessuna prova sui messaggi, nessun fallback.
-            return array_fill(0, count($chunk), $top ? $this->notSentTicket() : self::AUTH_MARK);
+            return array_fill(0, count($chunk), $top ? $this->notSentTicket() : self::REFUSAL_MARK);
         }
 
         if ($class === 'ok') {
@@ -96,7 +99,7 @@ class ExpoPushClient
                 throw new PushUnavailableException('Risposta Expo Push non valida');
             }
         } elseif (count($chunk) === 1) {
-            return [$this->rejectedTicket()];
+            return [self::REFUSAL_MARK];
         } elseif ($top && $response->status() === 400 && ($groups = $this->splitByProject($chunk, $response)) !== null) {
             $this->groups += count($groups);
             $tickets = [];
@@ -120,11 +123,7 @@ class ExpoPushClient
     /** @return array<string, mixed> */
     private function singleTicket(Response $single): array
     {
-        return match ($this->classify($single)) {
-            'auth' => self::AUTH_MARK,
-            'reject' => $this->rejectedTicket(),
-            default => $this->okTicket($single),
-        };
+        return $this->classify($single) === 'ok' ? $this->okTicket($single) : self::REFUSAL_MARK;
     }
 
     /** @return array<string, mixed> */
@@ -216,7 +215,7 @@ class ExpoPushClient
     }
 
     /**
-     * Una richiesta a Expo. Lancia solo se Expo è fuori servizio (connessione, 5xx, 429); le altre risposte
+     * Una richiesta a Expo. Lancia solo se Expo è fuori servizio (connessione, 5xx, 429, 3xx); le altre risposte
      * le classifica il chiamante.
      *
      * @param  array<int, array<string, mixed>>  $body
@@ -225,7 +224,7 @@ class ExpoPushClient
      */
     private function post(array $body): Response
     {
-        $request = Http::acceptJson()->asJson()->timeout(10);
+        $request = Http::acceptJson()->asJson()->timeout(10)->withoutRedirecting();
         $token = config('sterlinaoro.expo_access_token');
         if (! empty($token)) {
             $request = $request->withToken($token);
@@ -237,7 +236,8 @@ class ExpoPushClient
             throw new PushUnavailableException('Expo Push non raggiungibile', 0, $e);
         }
 
-        if ($response->status() >= 500 || $response->status() === 429) {
+        // Un reindirizzamento non si segue (il token Bearer non deve andare altrove): Expo è da considerare non disponibile.
+        if ($response->status() >= 500 || $response->status() === 429 || $response->redirect()) {
             throw new PushUnavailableException('Expo Push non disponibile (HTTP '.$response->status().')');
         }
 

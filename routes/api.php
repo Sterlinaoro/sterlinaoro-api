@@ -26,7 +26,7 @@ Route::prefix('v1')->group(function () {
         Route::put('/installation/thresholds', [InstallationController::class, 'updateThresholds']);
     });
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'throttle:account-api'])->group(function () {
         Route::get('/account', [AccountController::class, 'show']);
         Route::delete('/account', [AccountController::class, 'destroy']);
         Route::post('/auth/logout', [AccountController::class, 'logout']);

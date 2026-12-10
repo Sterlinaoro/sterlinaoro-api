@@ -745,4 +745,49 @@ class ThresholdCheckerTest extends TestCase
                     : Http::response(['data' => array_map(fn () => ['status' => 'ok'], $to)]));
         }]);
     }
+
+    public function test_reject_without_evidence_keeps_tokens(): void
+    {
+        // Nostro errore sistematico: ogni singolo risponde 400 con corpo Expo e nel giro non c'e' nessun ok.
+        $bad = Http::response($this->expoError('INVALID_PAYLOAD'), 400);
+        $this->fakeChunkRejectedThenSingles([$bad, $bad, $bad]);
+        $this->many(3);
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        $this->assertNothingRetired(3);
+        Http::assertSentCount(4);
+    }
+
+    public function test_reject_without_evidence_on_a_single_message_keeps_the_token(): void
+    {
+        Http::fake([self::EXPO => Http::response($this->expoError('GONE'), 404)]);
+        $this->many(1);
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        $this->assertNothingRetired(1);
+    }
+
+    public static function rejectOrders(): array
+    {
+        return ['rifiutato, ok' => [0], 'ok, rifiutato' => [1]];
+    }
+
+    #[DataProvider('rejectOrders')]
+    public function test_reject_with_evidence_retires_only_the_rejected(int $rejectedAt): void
+    {
+        $ok = Http::response(['data' => [['status' => 'ok']]]);
+        $bad = Http::response($this->expoError('X'), 400);
+        $this->fakeChunkRejectedThenSingles($rejectedAt === 0 ? [$bad, $ok] : [$ok, $bad]);
+        $list = $this->many(2);
+        // I messaggi partono nell'ordine delle chiavi delle installazioni (id non sequenziali).
+        usort($list, fn (Installation $a, Installation $b) => strcmp((string) $a->getKey(), (string) $b->getKey()));
+
+        $this->assertSame(2, $this->run_(111.00));
+
+        $this->assertNull($list[$rejectedAt]->refresh()->push_token);
+        $this->assertNotNull($list[1 - $rejectedAt]->refresh()->push_token);
+        $this->assertSame(0, Threshold::where('active', true)->count());
+    }
 }
