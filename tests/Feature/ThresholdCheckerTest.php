@@ -496,4 +496,63 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(2, $fallback[0][2]['dimensione']);
         $this->assertSame(1, $fallback[0][2]['rifiutati']);
     }
+
+    /** Primo blocco rifiutato (400), poi le risposte dei singoli prese in ordine dalla lista. */
+    private function fakeChunkRejectedThenSingles(array $singles): void
+    {
+        $n = 0;
+        Http::fake([self::EXPO => function () use (&$n, $singles) {
+            return $n++ === 0 ? Http::response(['errors' => [['code' => 'X']]], 400) : ($singles[$n - 2] ?? Http::response(['data' => [['status' => 'ok']]]));
+        }]);
+    }
+
+    private function assertNothingRetired(int $total): void
+    {
+        $this->assertSame($total, Threshold::where('active', true)->count());
+        $this->assertSame(0, Installation::whereNull('push_token')->count());
+        $this->assertSame(0, Threshold::whereNotNull('triggered_at')->count());
+    }
+
+    public function test_expo_401_on_chunk_stops_the_run_without_fallback(): void
+    {
+        Http::fake([self::EXPO => Http::response(['errors' => [['code' => 'UNAUTHORIZED']]], 401)]);
+        $this->many(3);
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        Http::assertSentCount(1);
+        $this->assertNothingRetired(3);
+    }
+
+    public function test_single_send_401_during_fallback_stops_the_run(): void
+    {
+        $this->fakeChunkRejectedThenSingles([Http::response('no', 401)]);
+        $this->many(3);
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        Http::assertSentCount(2);
+        $this->assertNothingRetired(3);
+    }
+
+    public function test_single_send_403_is_rejected_per_message(): void
+    {
+        $this->fakeChunkRejectedThenSingles([Http::response('no', 403)]);
+        $this->many(3);
+
+        $this->assertSame(3, $this->run_(111.00));
+
+        $this->assertSame(0, Threshold::where('active', true)->count());
+        $this->assertSame(1, Installation::whereNull('push_token')->count());
+    }
+
+    public function test_single_send_malformed_2xx_stops_the_run(): void
+    {
+        $this->fakeChunkRejectedThenSingles([Http::response(['data' => []], 200)]);
+        $this->many(3);
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        $this->assertNothingRetired(3);
+    }
 }
