@@ -50,7 +50,8 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `APP_URL` | `https://api-prova.sterlinaoro.it` (prova) / `https://api.sterlinaoro.it` (produzione) |
 | `APP_TIMEZONE` | `UTC`. **Non cambiare**: il servizio salva e confronta tutti gli orari in UTC |
 | `LOG_CHANNEL` | `stack`. **Non passare a `single`/`daily`**: la mascheratura delle email è agganciata al canale `stack` |
-| `LOG_STACK` | `single` (canale interno dello stack) |
+| `LOG_STACK` | `daily` (canale interno dello stack; vuoto = `daily`): un file al giorno, `storage/logs/laravel-AAAA-MM-GG.log`. Con `single` il file non verrebbe mai ruotato |
+| `LOG_DAILY_DAYS` | vuoto = `14`. Giorni di log conservati; vuoto, non numerico o 0 = 14. I file più vecchi li cancella Laravel alla prima scrittura del giorno |
 | `LOG_LEVEL` | `warning` (o `info`); non `debug` |
 | `DB_CONNECTION` | `mysql` |
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | MySQL del sito (creato in Site Tools) |
@@ -70,7 +71,7 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `STO_EXPO_ACCESS_TOKEN` | token di accesso Expo per le push |
 | `STO_QUOTE_NOTIFY_TO` | destinatario dell'email interna; vuoto = `servizioclienti@sterlinaoro.it` |
 | `STO_LEAD_SOURCE` | vuoto = `App` |
-| `STO_TOKEN_IDLE_DAYS` | vuoto = `180`. L'accesso scade dopo questi giorni senza uso: il token vale solo se l'ultimo uso (`last_used_at`, o la creazione se mai usato) è più recente. Si controlla a ogni richiesta; `tokens:prune` toglie ogni giorno i token scaduti. Scaduto, l'app riceve 401 e torna alla schermata di accesso |
+| `STO_TOKEN_IDLE_DAYS` | vuoto = `180` (come per i due valori seguenti, vale solo un intero ≥ 1: un valore non numerico, `0` o negativo usa il default, non scade ogni token). L'accesso scade dopo questi giorni senza uso: il token vale solo se l'ultimo uso (`last_used_at`, o la creazione se mai usato) è più recente. Si controlla a ogni richiesta; `tokens:prune` toglie ogni giorno i token scaduti. Scaduto, l'app riceve 401 e torna alla schermata di accesso |
 | `STO_CODE_MAIL_HOURLY_CAP` | vuoto = `100`. Massimo di email con codice (accesso e cancellazione insieme, revisori compresi) in un'ora. Oltre il tetto la risposta resta identica (202), ma non parte l'email e il log registra un solo avviso «Tetto orario dei codici raggiunto» all'ora, con il tetto. **Va tarato sulla quota di invio di SiteGround** (Enzo): durante un attacco gli utenti veri non ricevono il codice fino all'ora successiva |
 | `STO_VERIFY_FAIL_ALERT` | vuoto = `200`. Codici sbagliati in un'ora (accesso e cancellazione, tutti gli utenti insieme) oltre i quali il log registra un solo errore «Picco di codici sbagliati» all'ora, con il conteggio: è il segnale di un attacco distribuito su molte email e reti |
 | `STO_REQUIRE_HTTPS` | vuoto = acceso in produzione (`APP_ENV=production`), spento altrove. Acceso: l'API risponde 403 `{"error":"https_richiesto"}` a ogni richiesta non https (nessun reindirizzamento: un client che lo seguisse rimanderebbe in chiaro token e codici), `/cancella-account` passa a https con un 301, ogni altro percorso dà 403. Si basa solo su `$request->secure()`: **prima di rilasciare con il controllo acceso, su api-prova verificare `https` → 200 e `http` → 403 (§4)**; se il proxy di SiteGround non è fidato (`trustProxies`) ogni chiamata, anche https, verrebbe rifiutata. Per rimandare: `STO_REQUIRE_HTTPS=false` |
@@ -129,9 +130,10 @@ i tempi di risposta rivelerebbero se l'email è registrata) ma come job: arriva 
 - [ ] **Tempi della pagina di cancellazione**: `POST /cancella-account/codice` impiega lo stesso tempo per un'email
   registrata e per una sconosciuta (la richiesta fa solo un inserimento nella tabella `jobs`), e il job viene elaborato:
   la tabella `jobs` si svuota entro 2 minuti e il codice arriva alla casella registrata.
+- [ ] **Backup del rilascio WordPress (dopo il prossimo rilascio con `sto-n52-deploy.sh`)**: `curl -I https://<sito WordPress>/wp-content/uploads/sto-backups/<cartella del backup>/NEW-FILES.txt` (o `index.html`) dà `403`, e nella cartella `sto-backups` ci sono `.htaccess` (`Require all denied`) e `index.html`. Se dà `200` il server non applica l'`.htaccess`: spostare i backup fuori dalla cartella pubblica.
 - [ ] **Scheduler**: entro pochi minuti dal primo cron `prices:import` gira ogni 2 minuti e `GET /v1/health` mostra
   `prezzo_aggiornato: true`.
-- [ ] `.env` e `bootstrap/cache/config.php` con permessi `600` (lo script di rilascio imposta il secondo dopo `config:cache`); `APP_DEBUG=false` (una pagina d'errore non mostra stack trace); `laravel.log` senza email in chiaro.
+- [ ] `.env` e `bootstrap/cache/config.php` con permessi `600` (lo script di rilascio imposta il secondo dopo `config:cache`); `APP_DEBUG=false` (una pagina d'errore non mostra stack trace); i file `laravel-*.log` senza email in chiaro (inventario in §9).
 
 ## 5. Prova di fumo e prova completa (api-prova)
 
@@ -214,3 +216,26 @@ Il segreto delle installazioni e i token dell'account non dipendono da `APP_KEY`
 4. Dopo la scadenza dei cookie (`SESSION_LIFETIME`, 120 minuti) togliere la chiave vecchia da `APP_PREVIOUS_KEYS` e rifare
    `config:cache`.
 5. Ruotare `APP_KEY` se sospetta compromessa (file `.env` o backup esposti) e, in ogni caso, almeno una volta l'anno.
+
+## 9. Inventario dei log
+
+| Cosa | Dove | Quanto | Contenuto |
+|---|---|---|---|
+| Log dell'applicazione | `~/www/<sito>/app/storage/logs/laravel-AAAA-MM-GG.log` (un file al giorno) | `LOG_DAILY_DAYS` giorni (14); i file più vecchi si cancellano da soli | Righe `[data] ambiente.LIVELLO: messaggio {contesto}`, con livello da `LOG_LEVEL` (`warning`). Le email sono mascherate dal tap `MaskEmails` (`m***@dominio`) |
+| `failed_jobs` (tabella) | database | `queue:prune-failed --hours=24` ogni giorno a mezzanotte UTC (`routes/console.php`): una riga resta da 24 a 48 ore | Il job fallito con l'eccezione. **Non è mascherata**: un'eccezione dell'invio email può contenere l'indirizzo del destinatario per quel periodo |
+| Righe dei limitatori, lock e sessioni (tabelle `cache`, `sessions`) | database | `expired-records:prune` ogni ora | Solo impronte HMAC di email e IP, mai in chiaro |
+| Log del server web e della PHP di SiteGround | Site Tools (Statistics, error log) | secondo SiteGround | Indirizzi IP e percorsi delle richieste: fuori dal controllo del servizio |
+
+**Cosa si registra per la sicurezza** (livello `warning`, solo identificativi HMAC a 16 caratteri: `email_hmac`, `ip_hmac`; mai email, IP, token, codici o valori ricevuti):
+
+- `Verifica del codice non riuscita` (con `motivo`: `codice`, `richiesta` o `bloccato`, `scopo`, `email_hmac`) e `Tetto di errori del codice raggiunto`;
+- `Limite di richieste superato` (`rotta` = il modello dell'URI, ad esempio `v1/auth/code`, e `ip_hmac`): ogni 429, dei limitatori e dei tetti di errori;
+- `Campi di portafoglio rifiutati` (`rotta`, `ip_hmac` e `campi` = i **nomi** vietati trovati, mai i valori);
+- `Tetto orario dei codici raggiunto` e, a livello `error`, `Picco di codici sbagliati`: uno all'ora, con i conteggi;
+- `Controllo soglie interrotto`: per le eccezioni del database solo la classe, mai il messaggio (conterrebbe i valori dei parametri, ad esempio i codici push).
+
+**Cosa non si registra**: le **401** (token dell'account o credenziale dell'installazione non validi) non si registrano una per una: i token non sono indovinabili, ogni riga sarebbe solo rumore e un attacco che le moltiplica si vede già dai 429 e dal registro del server web. Non si registrano nemmeno i dati delle richieste di quotazione né quelli dei clienti.
+
+**Come si leggono**: solo via SSH con l'utente del sito (la cartella `storage` non è esposta dal web: `public_html` punta a `app/public`). Esempi: `ls -l ~/www/<sito>/app/storage/logs/`; `grep -h "Limite di richieste superato" ~/www/<sito>/app/storage/logs/laravel-*.log | tail`; `grep -c "Verifica del codice non riuscita" ~/www/<sito>/app/storage/logs/laravel-AAAA-MM-GG.log`. Lo stesso `ip_hmac` in righe diverse indica lo stesso IP, senza rivelarlo; cambia se si ruota `APP_KEY` (§8).
+
+**Fuori dal server**: oggi i log restano sul server (nessuna copia esterna). Se si vuole una copia fuori dal server (SiteGround non offre un canale di log esterno): decisione di Enzo.
