@@ -1,7 +1,5 @@
 <?php
 
-use Illuminate\Support\Str;
-
 return [
 
     /*
@@ -127,9 +125,10 @@ return [
     |
     */
 
+    // S7: con il cookie secure il nome ha il prefisso __Host- (il browser lo accetta solo con Secure, path / e senza dominio).
     'cookie' => env(
         'SESSION_COOKIE',
-        Str::slug((string) env('APP_NAME', 'laravel')).'-session'
+        env('SESSION_SECURE_COOKIE', env('APP_ENV') === 'production') ? '__Host-sto_session' : 'sto_session'
     ),
 
     /*
@@ -169,7 +168,8 @@ return [
     |
     */
 
-    'secure' => env('SESSION_SECURE_COOKIE'),
+    // Vero per default in produzione.
+    'secure' => env('SESSION_SECURE_COOKIE', env('APP_ENV') === 'production'),
 
     /*
     |--------------------------------------------------------------------------

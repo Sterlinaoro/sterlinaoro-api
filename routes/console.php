@@ -1,7 +1,5 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
 // Ogni comando pianificato ha un lock anti-sovrapposizione di 10 minuti: con il predefinito (24 ore) un'esecuzione
@@ -19,7 +17,3 @@ Schedule::command('prices:prune')->dailyAt('03:10')->withoutOverlapping(10);
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --queue=default')
     ->everyMinute()->withoutOverlapping(10);
 Schedule::command('queue:prune-failed --hours=24')->daily()->withoutOverlapping(10);
-
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote');

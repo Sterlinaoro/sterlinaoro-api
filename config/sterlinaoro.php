@@ -26,4 +26,9 @@ return [
     // Allarme: codici sbagliati in un'ora (accesso e cancellazione) oltre i quali si registra un solo errore all'ora.
     'verify_fail_alert' => (int) (env('STO_VERIFY_FAIL_ALERT') ?: 200),
     'lead_source' => env('STO_LEAD_SOURCE') ?: 'App',
+    // Aggiornamento obbligatorio dell'app (R38): versione minima x.y.z accettata; vuoto = controllo spento.
+    'min_app_version' => env('STO_MIN_APP_VERSION') ?: '',
+    // Solo HTTPS (S6): l'API risponde 403 e la pagina di cancellazione reindirizza. Default: acceso in produzione.
+    // Prima di accenderlo su un server verificare che dietro al proxy $request->secure() sia vero (docs/rilascio.md).
+    'require_https' => (bool) env('STO_REQUIRE_HTTPS', env('APP_ENV') === 'production'),
 ];

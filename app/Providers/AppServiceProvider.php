@@ -29,7 +29,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        $this->ensureRealMailerInProduction();
+        $this->ensureSafeConfigInProduction();
 
         // S1: il token vale solo se usato (o creato) negli ultimi STO_TOKEN_IDLE_DAYS giorni. Sanctum aggiorna
         // last_used_at a ogni uso (config 'sanctum.last_used_at' non impostata = attivo), dopo questo controllo.
@@ -65,16 +65,43 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
-     * Con il mailer `log` l'email interna di quotazione (dati personali) finirebbe in laravel.log; con `array`
+     * In produzione il servizio non parte con una configurazione pericolosa.
+     *
+     * Mailer: con `log` l'email interna di quotazione (dati personali) finirebbe in laravel.log; con `array`
      * nessuna email partirebbe e la rete di sicurezza del 502 non scatterebbe mai; `failover`, `sendmail` e gli altri
-     * possono ricadere su `log`: in produzione si accetta solo `smtp` (anche ZeptoMail passa da lì).
+     * possono ricadere su `log`: si accetta solo `smtp` (anche ZeptoMail passa da lì).
+     * Debug acceso: le pagine di errore mostrerebbero configurazione e segreti. URL non https (WordPress, Zoho):
+     * token e dati in chiaro. Token Expo vuoto: le push partirebbero senza autenticazione.
+     * I messaggi nominano solo le variabili, mai i valori.
      */
-    private function ensureRealMailerInProduction(): void
+    private function ensureSafeConfigInProduction(): void
     {
-        if ($this->app->environment('production') && config('mail.default') !== 'smtp') {
+        if (! $this->app->environment('production')) {
+            return;
+        }
+
+        if (config('mail.default') !== 'smtp') {
             throw new RuntimeException(
                 'Mailer "'.config('mail.default').'" non ammesso in produzione: configurare MAIL_MAILER=smtp nel file .env.'
             );
+        }
+
+        if (config('app.debug')) {
+            throw new RuntimeException('APP_DEBUG acceso non ammesso in produzione: configurare APP_DEBUG=false nel file .env.');
+        }
+
+        foreach ([
+            'sterlinaoro.wp_base_url' => 'STO_WP_BASE_URL',
+            'sterlinaoro.zoho.accounts_url' => 'STO_ZOHO_ACCOUNTS_URL',
+            'sterlinaoro.zoho.api_domain' => 'STO_ZOHO_API_DOMAIN',
+        ] as $chiave => $variabile) {
+            if (! str_starts_with((string) config($chiave), 'https://')) {
+                throw new RuntimeException("{$variabile} deve essere un indirizzo https:// in produzione.");
+            }
+        }
+
+        if (blank(config('sterlinaoro.expo_access_token'))) {
+            throw new RuntimeException('STO_EXPO_ACCESS_TOKEN vuoto non ammesso in produzione: configurarlo nel file .env.');
         }
     }
 }

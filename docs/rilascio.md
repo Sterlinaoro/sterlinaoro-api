@@ -56,7 +56,7 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | MySQL del sito (creato in Site Tools) |
 | `CACHE_STORE` | `database`. Nota: il token di accesso Zoho è salvato qui **in chiaro** per al massimo 55 minuti |
 | `SESSION_DRIVER`, `QUEUE_CONNECTION` | `database` (come da `.env.example`) |
-| `SESSION_SECURE_COOKIE` | `true`: il cookie di sessione della pagina `/cancella-account` viaggia solo su HTTPS |
+| `SESSION_SECURE_COOKIE` | vuoto = `true` in produzione (`APP_ENV=production`). Il cookie di sessione della pagina `/cancella-account` viaggia solo su HTTPS e, essendo `secure`, si chiama `__Host-sto_session` (path `/`, nessun dominio: non impostare `SESSION_DOMAIN`); senza `secure` si chiama `sto_session` |
 | `MAIL_MAILER` | `smtp`. **MAI `log`**: l'email interna di quotazione contiene dati personali che finirebbero in `laravel.log`. Con `APP_ENV=production` qualsiasi mailer diverso da `smtp` (`log`, `array`, ecc.) blocca l'avvio del servizio (errore esplicito), anche durante il rilascio |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SCHEME` | SMTP SiteGround della casella `app@sterlinaoro.it` (host e porta da Site Tools; es. porta 465 con `MAIL_SCHEME=smtps`) |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | credenziali di `app@sterlinaoro.it` |
@@ -73,6 +73,8 @@ Base: `.env.example` e `config/sterlinaoro.php`. Impostazioni **obbligatorie**:
 | `STO_TOKEN_IDLE_DAYS` | vuoto = `180`. L'accesso scade dopo questi giorni senza uso: il token vale solo se l'ultimo uso (`last_used_at`, o la creazione se mai usato) è più recente. Si controlla a ogni richiesta; `tokens:prune` toglie ogni giorno i token scaduti. Scaduto, l'app riceve 401 e torna alla schermata di accesso |
 | `STO_CODE_MAIL_HOURLY_CAP` | vuoto = `100`. Massimo di email con codice (accesso e cancellazione insieme, esclusa quella dei revisori) in un'ora. Oltre il tetto la risposta resta identica (202), ma non parte l'email e il log registra un solo avviso «Tetto orario dei codici raggiunto» all'ora, con il tetto. **Va tarato sulla quota di invio di SiteGround** (Enzo): durante un attacco gli utenti veri non ricevono il codice fino all'ora successiva |
 | `STO_VERIFY_FAIL_ALERT` | vuoto = `200`. Codici sbagliati in un'ora (accesso e cancellazione, tutti gli utenti insieme) oltre i quali il log registra un solo errore «Picco di codici sbagliati» all'ora, con il conteggio: è il segnale di un attacco distribuito su molte email e reti |
+| `STO_REQUIRE_HTTPS` | vuoto = acceso in produzione (`APP_ENV=production`), spento altrove. Acceso: l'API risponde 403 `{"error":"https_richiesto"}` a ogni richiesta non https (nessun reindirizzamento: un client che lo seguisse rimanderebbe in chiaro token e codici), `/cancella-account` passa a https con un 301, ogni altro percorso dà 403. Si basa solo su `$request->secure()`: **prima di rilasciare con il controllo acceso, su api-prova verificare `https` → 200 e `http` → 403 (§4)**; se il proxy di SiteGround non è fidato (`trustProxies`) ogni chiamata, anche https, verrebbe rifiutata. Per rimandare: `STO_REQUIRE_HTTPS=false` |
+| `STO_MIN_APP_VERSION` | vuoto = controllo spento. Versione minima dell'app (`x.y.z`): una richiesta con `X-App-Version` (`x.y.z`) più vecchia riceve 426 `{"error":"aggiorna_app"}`, anche senza token. Intestazione assente o non valida: la richiesta passa. `/cancella-account` non è toccata. Si imposta solo dopo che la versione minima è in tutti gli store |
 | `STO_REVIEW_EMAIL`, `STO_REVIEW_CODE_HASH` | accesso dei revisori Apple/Google, che non possono ricevere l'email con il codice. **Vuoti = accesso spento** (basta che uno dei due sia vuoto). Con entrambi impostati, quell'email entra con un codice fisso e **non riceve mai email** (né dall'app né dalla pagina `/cancella-account`). **Indirizzo**: un indirizzo dedicato e difficile da indovinare (non `review@`, `apple@`, `test@`), mai l'indirizzo di un cliente. **Codice**: lo sceglie Enzo e lo custodisce in 1Password; è di **esattamente 6 cifre** (l'app accetta solo quello). **L'hash è segreto quanto il codice**: un hash bcrypt di 6 cifre si scopre offline in pochi minuti, quindi sta solo nel `.env` del server e in 1Password, mai in chat, email o repository. Enzo lo calcola in Git Bash con `/c/Users/abyss/php84/php.exe -r "echo password_hash(trim(fgets(STDIN)), PASSWORD_BCRYPT), PHP_EOL;"`: il comando non mostra alcun invito, quindi digita il codice e premi Invio; il codice è visibile mentre lo digiti, perciò poi esegui `clear`. Incolla l'hash nel `.env` via Site Tools **tra apici singoli** (`STO_REVIEW_CODE_HASH='$2y$12$...'`): l'hash contiene `$`; phpdotenv interpola solo `${...}`, quindi gli apici sono una precauzione, non un obbligo. Se l'hash non è un bcrypt valido (incollato a metà, argon, codice in chiaro) l'accesso resta attivo ma rifiuta ogni codice e il log registra un avviso fisso. Dopo 5 tentativi in 15 minuti (limite unico, non per IP; contano anche quelli fatti a limite raggiunto) anche il codice giusto è rifiutato fino allo scadere della finestra |
 
 **Regola d'uso dell'accesso dei revisori.** Si accende solo durante una revisione degli store: si imposta `STO_REVIEW_EMAIL` e `STO_REVIEW_CODE_HASH` all'invio in revisione. **Il codice cambia a ogni revisione** (nuovo codice, nuovo hash; mai riutilizzare quello della revisione precedente). A revisione conclusa si lancia `php84 artisan review:cleanup` (cancella l'account dei revisori, token compresi, e stampa «Account dei revisori cancellati: 0» oppure «1») e **poi si svuotano `STO_REVIEW_EMAIL` e `STO_REVIEW_CODE_HASH`** nel `.env` (e `config:cache`). L'ordine conta: `review:cleanup` legge l'email da `STO_REVIEW_EMAIL`. Con l'accesso acceso, la richiesta del codice per l'email dei revisori segue lo stesso percorso di un'email normale (l'invio parte dopo la risposta e non manda nulla) e ogni verifica con un'email normale fa comunque un controllo bcrypt, così i tempi non rivelano l'email dei revisori.
@@ -110,6 +112,8 @@ i tempi di risposta rivelerebbero se l'email è registrata) ma come job: arriva 
 
 - [ ] **HSTS**: `curl -sI -A "okhttp/4.12.0" https://<sito>/v1/health` contiene `Strict-Transport-Security`. Se manca,
   configurare `trustProxies` in `bootstrap/app.php` per il proxy di SiteGround.
+- [ ] **Solo HTTPS (obbligatorio prima di accendere `STO_REQUIRE_HTTPS`)**: su api-prova `curl -sI https://<sito>/v1/health` dà `200` e `curl -sI http://<sito>/v1/health` dà `403` con `{"error":"https_richiesto"}`; `curl -sI http://<sito>/cancella-account` dà `301` verso https. Se anche la richiesta https dà 403, il proxy non è fidato: configurare `trustProxies` **prima** di accendere il controllo, altrimenti si bloccano tutte le chiamate dell'app. Controllare anche `Cache-Control: no-store` su `/v1/*`, la CSP su `/cancella-account` e il cookie `__Host-sto_session` con `Secure`.
+- [ ] **Rotte inutili**: `/up`, `/sanctum/csrf-cookie` e `/storage/...` danno 404; `/v1/health` è l'unico controllo di salute.
 - [ ] **WAF/captcha**: con User-Agent `okhttp/4.12.0` le risposte sono JSON, non la pagina `sgcaptcha`.
 - [ ] **IP del client reale**: aprire `/cancella-account` da un IP noto (es. quello mostrato da un sito «qual è il mio IP»)
   e leggere la riga corrispondente in `sessions.ip_address` (oppure registrare per prova `request()->ip()` nel log e
@@ -127,7 +131,7 @@ i tempi di risposta rivelerebbero se l'email è registrata) ma come job: arriva 
   la tabella `jobs` si svuota entro 2 minuti e il codice arriva alla casella registrata.
 - [ ] **Scheduler**: entro pochi minuti dal primo cron `prices:import` gira ogni 2 minuti e `GET /v1/health` mostra
   `prezzo_aggiornato: true`.
-- [ ] `.env` con permessi `600`; `APP_DEBUG=false` (una pagina d'errore non mostra stack trace); `laravel.log` senza email in chiaro.
+- [ ] `.env` e `bootstrap/cache/config.php` con permessi `600` (lo script di rilascio imposta il secondo dopo `config:cache`); `APP_DEBUG=false` (una pagina d'errore non mostra stack trace); `laravel.log` senza email in chiaro.
 
 ## 5. Prova di fumo e prova completa (api-prova)
 
@@ -177,3 +181,36 @@ ed esce con codice diverso da zero. Non stampa mai il contenuto di `.env`.
    `/usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`, `php84 artisan config:cache`,
    `php84 artisan route:cache`.
 4. Verificare `GET /v1/health`. Ripristinare un backup del database solo se le migrazioni non sono reversibili.
+
+## 8. Chiavi crittografiche e rotazione di `APP_KEY`
+
+### Inventario
+
+| Chiave | Cosa protegge | Dove sta |
+|---|---|---|
+| `APP_KEY` | cifratura e firma dei cookie (sessione e `XSRF-TOKEN` della pagina `/cancella-account`); impronte HMAC dei codici di accesso (`LoginCodeService`) e degli identificativi nei log e nei limitatori (`ChiaveLimiter`) | `.env` del server e 1Password; mai nel repository |
+| `APP_PREVIOUS_KEYS` | chiavi precedenti, accettate solo per **leggere** cookie cifrati con una chiave vecchia | `.env` del server |
+| `STO_WP_CATALOG_KEY` | autentica le chiamate del servizio verso il catalogo di WordPress (stesso valore di `STO_APP_CATALOG_KEY` in `wp-config.php`) | `.env` del server, `wp-config.php`, 1Password |
+| `STO_ZOHO_CLIENT_SECRET`, `STO_ZOHO_REFRESH_TOKEN` | accesso al CRM Zoho (account condiviso di Alessio) | `.env` del server, 1Password |
+| `STO_EXPO_ACCESS_TOKEN` | invio delle notifiche push | `.env` del server, 1Password |
+| `STO_REVIEW_CODE_HASH` | hash bcrypt del codice dei revisori (segreto quanto il codice) | `.env` del server (solo durante una revisione), 1Password |
+| `MAIL_PASSWORD` | casella `app@sterlinaoro.it` | `.env` del server, 1Password |
+
+Il segreto delle installazioni e i token dell'account non dipendono da `APP_KEY`: sono salvati come hash SHA-256 nel database.
+
+### Rotazione di `APP_KEY`
+
+1. Su api-prova, mai direttamente in produzione: copiare il valore attuale di `APP_KEY` in `APP_PREVIOUS_KEYS`
+   (più chiavi separate da virgola, la più recente per prima), poi generare la nuova con
+   `php84 artisan key:generate --show` e metterla in `APP_KEY`. Salvare entrambe in 1Password.
+2. `php84 artisan config:cache`, poi `GET /v1/health` e una prova di accesso con codice.
+3. Effetti da aspettarsi:
+   - i **codici di accesso e di cancellazione in sospeso non valgono più** (l'impronta HMAC è calcolata con la sola
+     `APP_KEY` corrente): chi li aveva chiesti deve chiederne uno nuovo; scadono comunque in pochi minuti;
+   - le **impronte HMAC dei log e dei limitatori cambiano**: i contatori dei limiti ripartono da zero e le impronte
+     scritte prima non sono più confrontabili con quelle dopo;
+   - i cookie di sessione cifrati con la chiave vecchia restano leggibili grazie a `APP_PREVIOUS_KEYS`;
+   - i token dell'account, i segreti delle installazioni e le soglie non cambiano: gli utenti restano connessi.
+4. Dopo la scadenza dei cookie (`SESSION_LIFETIME`, 120 minuti) togliere la chiave vecchia da `APP_PREVIOUS_KEYS` e rifare
+   `config:cache`.
+5. Ruotare `APP_KEY` se sospetta compromessa (file `.env` o backup esposti) e, in ogni caso, almeno una volta l'anno.

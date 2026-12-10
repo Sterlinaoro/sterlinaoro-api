@@ -5,17 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
     <title>Cancella il tuo account – SterlinaOro</title>
-    <style>
-        body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; margin: 0; padding: 1rem; background: #faf8f3; color: #222; }
-        main { max-width: 32rem; margin: 0 auto; }
-        h1 { font-size: 1.4rem; }
-        label { display: block; margin: 1rem 0 .25rem; font-weight: 600; }
-        input[type=email], input[type=text] { width: 100%; box-sizing: border-box; padding: .7rem; font-size: 1rem; border: 1px solid #888; border-radius: 6px; }
-        button { margin-top: 1rem; padding: .8rem 1.2rem; font-size: 1rem; border: 0; border-radius: 6px; background: #8a6d1d; color: #fff; }
-        .msg { padding: .7rem; border-radius: 6px; background: #eef5e9; }
-        .err { padding: .7rem; border-radius: 6px; background: #fbe9e7; }
-        .note { font-size: .9rem; color: #555; }
-    </style>
+    <link rel="stylesheet" href="{{ asset('pagina.css') }}">
 </head>
 <body>
 <main>

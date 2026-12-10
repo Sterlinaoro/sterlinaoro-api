@@ -58,6 +58,8 @@ ${PHP_BIN} ${COMPOSER_PHAR} install --no-dev --optimize-autoloader --no-interact
 ${PHP_BIN} artisan config:clear
 ${PHP_BIN} artisan migrate --force
 ${PHP_BIN} artisan config:cache
+# La configurazione in cache contiene tutti i segreti del .env: leggibile solo dal proprietario.
+chmod 600 bootstrap/cache/config.php
 ${PHP_BIN} artisan route:cache
 echo "Commit rilasciato: \$(git rev-parse --short HEAD)"
 echo "GET /v1/health:"

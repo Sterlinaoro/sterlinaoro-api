@@ -12,7 +12,13 @@ class MailerGuardTest extends TestCase
     private function bootIn(string $env, string $mailer): void
     {
         $this->app['env'] = $env;
-        config(['mail.default' => $mailer]);
+        // Il resto della configurazione e' valido: qui si prova solo il controllo sul mailer (gli altri: ProductionConfigGuardTest).
+        config([
+            'mail.default' => $mailer,
+            'app.debug' => false,
+            'sterlinaoro.wp_base_url' => 'https://www.example.test',
+            'sterlinaoro.expo_access_token' => 'x',
+        ]);
 
         (new AppServiceProvider($this->app))->boot();
     }

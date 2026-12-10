@@ -5,12 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
     <title>Troppi tentativi – SterlinaOro</title>
-    <style>
-        body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; margin: 0; padding: 1rem; background: #faf8f3; color: #222; }
-        main { max-width: 32rem; margin: 0 auto; }
-        h1 { font-size: 1.4rem; }
-        a { color: #8a6d1d; }
-    </style>
+    <link rel="stylesheet" href="{{ asset('pagina.css') }}">
 </head>
 <body>
 <main>

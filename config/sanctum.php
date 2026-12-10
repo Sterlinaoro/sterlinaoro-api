@@ -67,6 +67,9 @@ return [
 
     'token_prefix' => env('SANCTUM_TOKEN_PREFIX', ''),
 
+    // Servizio solo API con token: la rotta sanctum/csrf-cookie (sessione senza limite) non serve (S15).
+    'routes' => false,
+
     /*
     |--------------------------------------------------------------------------
     | Sanctum Middleware
