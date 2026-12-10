@@ -29,18 +29,45 @@ class ReviewAccess
     /** Segnala che l'avviso dell'hash non valido e' gia stato registrato in questa finestra. */
     public const HASH_WARNING_KEY = 'review-hash-warning';
 
-    public function isReviewEmail(string $normalizedEmail): bool
+    /** Accesso acceso solo se sono impostati sia l'email sia l'hash. */
+    public function isEnabled(): bool
     {
-        $reviewEmail = LoginCodeService::normalize(config('sterlinaoro.review_email'));
         $hash = config('sterlinaoro.review_code_hash');
 
-        return $reviewEmail !== '' && is_string($hash) && $hash !== '' && hash_equals($reviewEmail, $normalizedEmail);
+        return LoginCodeService::normalize(config('sterlinaoro.review_email')) !== '' && is_string($hash) && $hash !== '';
     }
 
-    /** Controllo bcrypt contro l'hash fisso: il risultato non conta, serve solo a spendere lo stesso tempo. */
+    public function isReviewEmail(string $normalizedEmail): bool
+    {
+        return $this->isEnabled()
+            && hash_equals(LoginCodeService::normalize(config('sterlinaoro.review_email')), $normalizedEmail);
+    }
+
+    /**
+     * Controllo bcrypt di parita: il risultato non conta, serve solo a spendere lo stesso tempo di quello sull'hash vero.
+     * Si fa solo con l'accesso acceso (spento non c'e' nulla da nascondere e ogni verifica costerebbe un bcrypt inutile) e
+     * con il costo dell'hash vero, letto da password_get_info (se non e' bcrypt valido, costo 12 come HASH_FISSO).
+     */
     public function controlloFinto(#[\SensitiveParameter] string $code): void
     {
-        Hash::check($code, self::HASH_FISSO);
+        if (! $this->isEnabled()) {
+            return;
+        }
+
+        Hash::check($code, $this->hashDiParita());
+    }
+
+    private function hashDiParita(): string
+    {
+        $info = password_get_info((string) config('sterlinaoro.review_code_hash'));
+        $costo = $info['algoName'] === 'bcrypt' ? (int) ($info['options']['cost'] ?? 12) : 12;
+
+        if ($costo === 12) {
+            return self::HASH_FISSO;
+        }
+
+        // Hash di un valore qualsiasi (non un segreto) al costo dell'hash vero, calcolato una volta e conservato.
+        return Cache::rememberForever('review-hash-parita:'.$costo, fn () => password_hash('parita', PASSWORD_BCRYPT, ['cost' => $costo]));
     }
 
     /**

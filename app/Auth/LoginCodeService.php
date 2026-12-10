@@ -115,8 +115,9 @@ class LoginCodeService
         $email = self::normalize($email);
         $tetto = (int) config('sterlinaoro.code_mail_hourly_cap');
 
-        if (ContatoreOrario::incrementa('code-mail') > $tetto) {
-            if (ContatoreOrario::primaVoltaInquestOra('code-mail')) {
+        [$inviati, $avvisa] = ContatoreOrario::incrementa('code-mail', $tetto);
+        if ($inviati > $tetto) {
+            if ($avvisa) {
                 Log::warning('Tetto orario dei codici raggiunto', ['tetto' => $tetto]);
             }
 
@@ -228,9 +229,9 @@ class LoginCodeService
      */
     private function contaCodiceSbagliato(): void
     {
-        $conteggio = ContatoreOrario::incrementa('verify-fail');
+        [$conteggio, $avvisa] = ContatoreOrario::incrementa('verify-fail', (int) config('sterlinaoro.verify_fail_alert'));
 
-        if ($conteggio > (int) config('sterlinaoro.verify_fail_alert') && ContatoreOrario::primaVoltaInquestOra('verify-fail')) {
+        if ($avvisa) {
             Log::error('Picco di codici sbagliati', ['conteggio' => $conteggio]);
         }
     }

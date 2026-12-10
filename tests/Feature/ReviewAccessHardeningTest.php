@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /** S2: accesso dei revisori indistinguibile nei tempi, limite atomico, avviso unico, pulizia a fine revisione. */
@@ -80,6 +81,38 @@ class ReviewAccessHardeningTest extends TestCase
         $this->assertSame(0, $conteggi['vero']);
         $this->assertSame('bcrypt', password_get_info(ReviewAccess::HASH_FISSO)['algoName']);
         $this->assertFalse(password_verify('123456', ReviewAccess::HASH_FISSO));
+    }
+
+    public static function accessoSpento(): array
+    {
+        return ['senza email' => [null, true], 'senza hash' => [self::EMAIL, false], 'entrambi vuoti' => ['', false]];
+    }
+
+    #[DataProvider('accessoSpento')]
+    public function test_with_review_access_off_a_normal_email_makes_no_bcrypt_check(?string $email, bool $conHash): void
+    {
+        config(['sterlinaoro.review_email' => $email, 'sterlinaoro.review_code_hash' => $conHash ? $this->hashVero : null]);
+        $conteggi = $this->contaHashCheck();
+
+        $this->verify('mario@example.it', '123456')->assertStatus(422);
+
+        $this->assertSame(['vero' => 0, 'fisso' => 0, 'altri' => 0], $conteggi->getArrayCopy());
+    }
+
+    public function test_the_parity_check_uses_the_cost_of_the_real_hash(): void
+    {
+        $costo4 = password_hash(self::CODE, PASSWORD_BCRYPT, ['cost' => 4]);
+        config(['sterlinaoro.review_code_hash' => $costo4]);
+        $costi = [];
+        Hash::partialMock()->shouldReceive('check')->andReturnUsing(function ($valore, $hash) use (&$costi) {
+            $costi[] = password_get_info($hash)['options']['cost'];
+
+            return password_verify($valore, $hash);
+        });
+
+        $this->verify('mario@example.it', '123456')->assertStatus(422);
+
+        $this->assertSame([4], $costi);
     }
 
     public function test_auth_code_for_review_follows_the_normal_path_row_and_mail(): void

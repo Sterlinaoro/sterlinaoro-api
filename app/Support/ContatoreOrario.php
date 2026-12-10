@@ -10,23 +10,20 @@ use Illuminate\Support\Facades\Cache;
  */
 class ContatoreOrario
 {
-    /** Incrementa il contatore dell'ora corrente e restituisce il nuovo valore. */
-    public static function incrementa(string $nome): int
+    /**
+     * Incrementa il contatore dell'ora corrente. Restituisce [nuovo valore, da segnalare]: da segnalare e' vero solo per
+     * la prima richiesta dell'ora che porta il valore oltre $soglia (un solo avviso all'ora). L'ora si legge una volta
+     * sola, quindi incremento e segnale stanno nella stessa ora anche a cavallo dello scoccare.
+     *
+     * @return array{0: int, 1: bool}
+     */
+    public static function incrementa(string $nome, int $soglia): array
     {
-        $chiave = self::chiave($nome);
+        $ora = now('UTC')->format('YmdH');
+        $chiave = 'ora:'.$nome.':'.$ora;
         Cache::add($chiave, 0, 7200);
+        $valore = (int) Cache::increment($chiave);
 
-        return (int) Cache::increment($chiave);
-    }
-
-    /** Vero per la prima richiesta dell'ora per questo nome: serve a registrare un evento al massimo una volta all'ora. */
-    public static function primaVoltaInquestOra(string $nome): bool
-    {
-        return Cache::add(self::chiave($nome.':segnalato'), 1, 7200);
-    }
-
-    private static function chiave(string $nome): string
-    {
-        return 'ora:'.$nome.':'.now('UTC')->format('YmdH');
+        return [$valore, $valore > $soglia && Cache::add('ora:'.$nome.':segnalato:'.$ora, 1, 7200)];
     }
 }

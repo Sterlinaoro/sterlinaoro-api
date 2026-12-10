@@ -19,12 +19,15 @@ return [
     // Accesso dei revisori degli store: spento se uno dei due valori e' vuoto. L'hash e' password_hash(codice, PASSWORD_BCRYPT).
     'review_email' => env('STO_REVIEW_EMAIL'),
     'review_code_hash' => env('STO_REVIEW_CODE_HASH'),
-    // Accesso scaduto dopo questi giorni senza uso del token (S1). Il default vale se la variabile e' vuota o non numerica.
-    'token_idle_days' => (int) (env('STO_TOKEN_IDLE_DAYS') ?: 180),
-    // Tetto orario complessivo di email con codice (accesso e cancellazione, esclusa l'email dei revisori), R41.
-    'code_mail_hourly_cap' => (int) (env('STO_CODE_MAIL_HOURLY_CAP') ?: 100),
+    // I tre valori interi che seguono valgono solo se la variabile e' un intero >= 1; vuota, non numerica, 0 o negativa:
+    // si usa il default (con (int) un valore non numerico diventerebbe 0: STO_TOKEN_IDLE_DAYS=abc farebbe scadere ogni token).
+    // Accesso scaduto dopo questi giorni senza uso del token (S1).
+    'token_idle_days' => filter_var(env('STO_TOKEN_IDLE_DAYS'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 180,
+    // Tetto orario complessivo di email con codice (R41): conta ogni codice davvero inviato, accesso e cancellazione,
+    // email dei revisori compresa (R45: segue il percorso normale).
+    'code_mail_hourly_cap' => filter_var(env('STO_CODE_MAIL_HOURLY_CAP'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 100,
     // Allarme: codici sbagliati in un'ora (accesso e cancellazione) oltre i quali si registra un solo errore all'ora.
-    'verify_fail_alert' => (int) (env('STO_VERIFY_FAIL_ALERT') ?: 200),
+    'verify_fail_alert' => filter_var(env('STO_VERIFY_FAIL_ALERT'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 200,
     'lead_source' => env('STO_LEAD_SOURCE') ?: 'App',
     // Aggiornamento obbligatorio dell'app (R38): versione minima x.y.z accettata; vuoto = controllo spento.
     'min_app_version' => env('STO_MIN_APP_VERSION') ?: '',
