@@ -3,7 +3,6 @@
 namespace App\Push;
 
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -15,19 +14,15 @@ class ExpoPushClient
 
     private const URL = 'https://exp.host/--/api/v2/push/send';
 
-    private const RECEIPTS_URL = 'https://exp.host/--/api/v2/push/getReceipts';
+    /** Errore sintetico: nessuna prova che Expo abbia valutato il messaggio (credenziali o progetto); la soglia resta. */
+    public const NOT_SENT = 'NonInviato';
 
     private const MIXED_PROJECTS = 'PUSH_TOO_MANY_EXPERIENCE_IDS';
 
-    /** Esito della verifica delle credenziali per la chiamata corrente a send() (null = non ancora fatta). */
-    private ?bool $credentialsOk = null;
+    /** Segnaposto di un biglietto «autorizzazione negata», deciso a fine send() quando si sa se c'è almeno un ok. */
+    private const AUTH_MARK = ['status' => 'error', 'details' => ['error' => '__auth']];
 
-    /** Contatori per il log (solo numeri) del blocco corrente. */
     private int $groups = 0;
-
-    private int $rejected = 0;
-
-    private bool $fellBack = false;
 
     /**
      * Invia i messaggi a blocchi da 100 e restituisce i biglietti nello stesso ordine.
@@ -39,23 +34,38 @@ class ExpoPushClient
      */
     public function send(array $messages): array
     {
-        $this->credentialsOk = null;
+        $this->groups = 0;
         $tickets = [];
+        $fellBack = false;
 
         foreach (array_chunk(array_values($messages), 100) as $chunk) {
-            $this->groups = 0;
-            $this->rejected = 0;
-            $this->fellBack = false;
+            array_push($tickets, ...$this->sendGroup($chunk, true, $fellBack));
+        }
 
-            array_push($tickets, ...$this->sendGroup($chunk, true));
-
-            if ($this->fellBack || $this->groups > 0) {
-                Log::warning('Expo Push ha rifiutato un blocco, invio per gruppi o messaggio per messaggio', [
-                    'dimensione' => count($chunk),
-                    'gruppi' => $this->groups,
-                    'rifiutati' => $this->rejected,
-                ]);
+        // Un rifiuto per autorizzazione (401/403 su un gruppo o su un singolo) vale come rifiuto del messaggio solo
+        // se in questa stessa chiamata almeno un messaggio è stato consegnato; senza prova non si azzera nulla.
+        $anyOk = false;
+        foreach ($tickets as $t) {
+            $anyOk = $anyOk || ($t['status'] ?? null) === 'ok';
+        }
+        $rejected = 0;
+        $notSent = 0;
+        foreach ($tickets as $i => $t) {
+            if ($t === self::AUTH_MARK) {
+                $tickets[$i] = $anyOk ? $this->rejectedTicket() : $this->notSentTicket();
             }
+            $error = $tickets[$i]['details']['error'] ?? null;
+            $rejected += $error === self::REJECTED ? 1 : 0;
+            $notSent += $error === self::NOT_SENT ? 1 : 0;
+        }
+
+        if ($fellBack || $this->groups > 0 || $rejected > 0 || $notSent > 0) {
+            Log::warning('Expo Push: blocchi rifiutati o non inviati', [
+                'dimensione' => count($messages),
+                'gruppi' => $this->groups,
+                'rifiutati' => $rejected,
+                'non_inviati' => $notSent,
+            ]);
         }
 
         return $tickets;
@@ -67,83 +77,96 @@ class ExpoPushClient
      * @param  array<int, array<string, mixed>>  $chunk
      * @return array<int, array<string, mixed>>
      */
-    private function sendGroup(array $chunk, bool $maySplit): array
+    private function sendGroup(array $chunk, bool $top, bool &$fellBack): array
     {
         $response = $this->post($chunk);
+        $class = $this->classify($response);
 
-        // Un solo messaggio: la risposta è già quella dell'invio singolo, inutile rinviarlo.
-        if (count($chunk) === 1) {
-            return [$this->singleTicket($response)];
+        if ($class === 'auth') {
+            // Blocco intero: credenziali o progetto, nessuna prova sui messaggi, nessun fallback.
+            return array_fill(0, count($chunk), $top ? $this->notSentTicket() : self::AUTH_MARK);
         }
 
-        if ($response->successful()) {
+        if ($class === 'ok') {
             $data = $response->json('data');
             if (is_array($data) && count($data) === count($chunk)) {
                 return array_values($data);
             }
-        } elseif ($response->status() === 401) {
-            // 401: credenziali nostre sbagliate (si ferma) oppure progetto estraneo con «push security» (si prosegue).
-            if (! $this->credentialsValid()) {
-                throw new PushUnavailableException('Credenziali Expo Push non valide');
+            if (count($chunk) === 1) {
+                throw new PushUnavailableException('Risposta Expo Push non valida');
             }
-        } else {
-            if (! $this->isExpoBody($response)) {
-                throw new PushUnavailableException('Risposta non Expo (HTTP '.$response->status().')');
-            }
-            $groups = $maySplit && $response->status() === 400 ? $this->splitByProject($chunk, $response) : null;
-            if ($groups !== null) {
-                $this->groups = count($groups);
-                $tickets = [];
-                foreach ($groups as $indexes) {
-                    $part = $this->sendGroup(array_map(fn ($i) => $chunk[$i], $indexes), false);
-                    foreach ($indexes as $k => $i) {
-                        $tickets[$i] = $part[$k];
-                    }
+        } elseif (count($chunk) === 1) {
+            return [$this->rejectedTicket()];
+        } elseif ($top && $response->status() === 400 && ($groups = $this->splitByProject($chunk, $response)) !== null) {
+            $this->groups += count($groups);
+            $tickets = [];
+            foreach ($groups as $indexes) {
+                $part = $this->sendGroup(array_map(fn ($i) => $chunk[$i], $indexes), false, $fellBack);
+                foreach ($indexes as $k => $i) {
+                    $tickets[$i] = $part[$k];
                 }
-                ksort($tickets);
-
-                return array_values($tickets);
             }
+            ksort($tickets);
+
+            return array_values($tickets);
         }
 
-        // Blocco rifiutato o risposta anomala: si rinvia un messaggio alla volta.
-        $this->fellBack = true;
+        // Blocco o gruppo rifiutato, o risposta anomala: si rinvia un messaggio alla volta.
+        $fellBack = true;
 
-        return array_map(fn ($message) => $this->sendSingle($message), $chunk);
-    }
-
-    /** @return array<string, mixed> */
-    private function sendSingle(array $message): array
-    {
-        return $this->singleTicket($this->post([$message]));
+        return array_map(fn ($message) => $this->singleTicket($this->post([$message])), $chunk);
     }
 
     /** @return array<string, mixed> */
     private function singleTicket(Response $single): array
     {
-        if ($single->successful()) {
-            // 2xx senza esattamente un biglietto: è Expo che si comporta male, non il messaggio.
-            $one = $single->json('data');
-            if (! is_array($one) || count($one) !== 1) {
-                throw new PushUnavailableException('Risposta Expo Push non valida');
-            }
+        return match ($this->classify($single)) {
+            'auth' => self::AUTH_MARK,
+            'reject' => $this->rejectedTicket(),
+            default => $this->okTicket($single),
+        };
+    }
 
-            return array_values($one)[0];
+    /** @return array<string, mixed> */
+    private function okTicket(Response $single): array
+    {
+        // 2xx senza esattamente un biglietto: è Expo che si comporta male, non il messaggio.
+        $one = $single->json('data');
+        if (! is_array($one) || count($one) !== 1) {
+            throw new PushUnavailableException('Risposta Expo Push non valida');
         }
 
-        if ($single->status() === 401) {
-            if (! $this->credentialsValid()) {
-                throw new PushUnavailableException('Credenziali Expo Push non valide');
-            }
-        } elseif (! $this->isExpoBody($single)) {
-            throw new PushUnavailableException('Risposta non Expo (HTTP '.$single->status().')');
+        return array_values($one)[0];
+    }
+
+    /**
+     * Classificatore unico per blocco, gruppo e singolo: 'ok' (2xx), 'auth' (401/403 con risposta Expo) o 'reject'
+     * (altro 4xx con risposta Expo). Un non-2xx il cui corpo non è una risposta Expo lancia l'eccezione.
+     *
+     * @throws PushUnavailableException
+     */
+    private function classify(Response $response): string
+    {
+        if ($response->successful()) {
+            return 'ok';
+        }
+        if (! $this->isExpoBody($response)) {
+            throw new PushUnavailableException('Risposta non Expo (HTTP '.$response->status().')');
         }
 
-        // 4xx per il singolo messaggio (400, 401 di un altro progetto, 403, 413...): rifiutato.
-        $this->fellBack = true;
-        $this->rejected++;
+        return in_array($response->status(), [401, 403], true) ? 'auth' : 'reject';
+    }
 
+    /** @return array<string, mixed> */
+    private function rejectedTicket(): array
+    {
         return ['status' => 'error', 'details' => ['error' => self::REJECTED]];
+    }
+
+    /** @return array<string, mixed> */
+    private function notSentTicket(): array
+    {
+        return ['status' => 'error', 'details' => ['error' => self::NOT_SENT]];
     }
 
     /**
@@ -193,38 +216,8 @@ class ExpoPushClient
     }
 
     /**
-     * Verifica che il nostro access token sia accettato (getReceipts con elenco vuoto), al massimo una volta per send().
-     * Passa con 2xx, o con un 4xx diverso da 401/403 con una risposta Expo. Mai eccezioni: un errore vale «non valida».
-     */
-    private function credentialsValid(): bool
-    {
-        if ($this->credentialsOk !== null) {
-            return $this->credentialsOk;
-        }
-
-        try {
-            $response = $this->request()->post(self::RECEIPTS_URL, ['ids' => []]);
-            $status = $response->status();
-            $this->credentialsOk = $response->successful()
-                || ($status >= 400 && $status < 500 && ! in_array($status, [401, 403, 429], true) && $this->isExpoBody($response));
-        } catch (ConnectionException) {
-            $this->credentialsOk = false;
-        }
-
-        return $this->credentialsOk;
-    }
-
-    private function request(): PendingRequest
-    {
-        $request = Http::acceptJson()->asJson()->timeout(10);
-        $token = config('sterlinaoro.expo_access_token');
-
-        return empty($token) ? $request : $request->withToken($token);
-    }
-
-    /**
      * Una richiesta a Expo. Lancia solo se Expo è fuori servizio (connessione, 5xx, 429); le altre risposte
-     * (401 compreso) le valuta il chiamante.
+     * le classifica il chiamante.
      *
      * @param  array<int, array<string, mixed>>  $body
      *
@@ -232,8 +225,14 @@ class ExpoPushClient
      */
     private function post(array $body): Response
     {
+        $request = Http::acceptJson()->asJson()->timeout(10);
+        $token = config('sterlinaoro.expo_access_token');
+        if (! empty($token)) {
+            $request = $request->withToken($token);
+        }
+
         try {
-            $response = $this->request()->post(self::URL, $body);
+            $response = $request->post(self::URL, $body);
         } catch (ConnectionException $e) {
             throw new PushUnavailableException('Expo Push non raggiungibile', 0, $e);
         }

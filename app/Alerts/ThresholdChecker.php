@@ -112,8 +112,12 @@ class ThresholdChecker
             return 1;
         }
 
+        // NonInviato: nessuna prova sul messaggio (credenziali o progetto); soglia e codice restano, il riepilogo sta nel client.
+        if ($status === 'error' && $error === ExpoPushClient::NOT_SENT) {
+            return 0;
+        }
+
         Log::warning('Notifica soglia non inviata', [
-            'installation' => $threshold->installation_id,
             'error' => is_string($error) ? $error : ($status ?? 'ticket non valido'),
         ]);
 

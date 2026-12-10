@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ThresholdCheckerTest extends TestCase
@@ -20,6 +21,12 @@ class ThresholdCheckerTest extends TestCase
     use RefreshDatabase;
 
     private const EXPO = 'https://exp.host/--/api/v2/push/send';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+    }
 
     private function installation(?string $token = 'ExponentPushToken[abc]'): Installation
     {
@@ -497,26 +504,17 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(1, $fallback[0][2]['rifiutati']);
     }
 
-    private const RECEIPTS = 'https://exp.host/--/api/v2/push/getReceipts';
-
     /** Corpo di errore nel formato di Expo. */
     private function expoError(string $code = 'X', array $extra = []): array
     {
         return ['errors' => [array_merge(['code' => $code, 'message' => 'x'], $extra)]];
     }
 
-    /**
-     * Primo blocco rifiutato (400), poi le risposte dei singoli prese in ordine dalla lista.
-     * La verifica delle credenziali (getReceipts) risponde con $receipts e non conta come singolo.
-     */
-    private function fakeChunkRejectedThenSingles(array $singles, mixed $receipts = null): void
+    /** Primo blocco rifiutato (400, senza details), poi le risposte dei singoli prese in ordine dalla lista. */
+    private function fakeChunkRejectedThenSingles(array $singles): void
     {
         $n = 0;
-        Http::fake(['exp.host/*' => function (Request $req) use (&$n, $singles, $receipts) {
-            if (str_ends_with($req->url(), '/getReceipts')) {
-                return $receipts ?? Http::response(['data' => []]);
-            }
-
+        Http::fake([self::EXPO => function () use (&$n, $singles) {
             return $n++ === 0 ? Http::response($this->expoError(), 400) : ($singles[$n - 2] ?? Http::response(['data' => [['status' => 'ok']]]));
         }]);
     }
@@ -526,43 +524,6 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame($total, Threshold::where('active', true)->count());
         $this->assertSame(0, Installation::whereNull('push_token')->count());
         $this->assertSame(0, Threshold::whereNotNull('triggered_at')->count());
-    }
-
-    public function test_expo_401_on_chunk_stops_the_run_without_fallback(): void
-    {
-        // Credenziali nostre non valide: il 401 sul blocco e la verifica (getReceipts) falliscono, niente fallback.
-        Http::fake([
-            self::EXPO => Http::response($this->expoError('UNAUTHORIZED'), 401),
-            self::RECEIPTS => Http::response($this->expoError('UNAUTHORIZED'), 401),
-        ]);
-        $this->many(3);
-
-        $this->assertSame(0, $this->run_(111.00));
-
-        Http::assertSentCount(2);
-        $this->assertNothingRetired(3);
-    }
-
-    public function test_single_send_401_during_fallback_stops_the_run(): void
-    {
-        $this->fakeChunkRejectedThenSingles([Http::response($this->expoError('UNAUTHORIZED'), 401)], Http::response('no', 401));
-        $this->many(3);
-
-        $this->assertSame(0, $this->run_(111.00));
-
-        Http::assertSentCount(3); // blocco, singolo, verifica
-        $this->assertNothingRetired(3);
-    }
-
-    public function test_single_send_403_is_rejected_per_message(): void
-    {
-        $this->fakeChunkRejectedThenSingles([Http::response($this->expoError('FORBIDDEN'), 403)]);
-        $this->many(3);
-
-        $this->assertSame(3, $this->run_(111.00));
-
-        $this->assertSame(0, Threshold::where('active', true)->count());
-        $this->assertSame(1, Installation::whereNull('push_token')->count());
     }
 
     public function test_single_send_malformed_2xx_stops_the_run(): void
@@ -604,66 +565,149 @@ class ThresholdCheckerTest extends TestCase
         $this->assertSame(0, Installation::whereNull('push_token')->count());
     }
 
-    public function test_foreign_project_401_is_rejected_after_credentials_check(): void
+    public static function authStatuses(): array
     {
-        Http::fake([
-            self::RECEIPTS => Http::response(['data' => []]),
-            self::EXPO => function (Request $req) {
-                $to = array_column($req->data(), 'to');
-                if (count($to) > 1) {
-                    return Http::response($this->foreignDetails(), 400);
-                }
+        return [[401], [403]];
+    }
 
-                return in_array('ExponentPushToken[foreign]', $to, true)
-                    ? Http::response($this->expoError('UNAUTHORIZED'), 401)
-                    : Http::response(['data' => [['status' => 'ok']]]);
-            },
-        ]);
-        $victim = $this->installation('ExponentPushToken[victim]');
-        $vt = $this->threshold($victim, 'max', '110.00');
-        $attacker = $this->installation('ExponentPushToken[foreign]');
-        $this->threshold($attacker, 'max', '10.00');
+    #[DataProvider('authStatuses')]
+    public function test_misconfigured_credentials_clear_nothing(int $status): void
+    {
+        $logs = new ArrayObject;
+        Event::listen(MessageLogged::class, fn (MessageLogged $e) => $logs->append([$e->level, $e->context]));
+        Http::fake([self::EXPO => Http::response($this->expoError('UNAUTHORIZED'), $status)]);
+        $this->many(150);
 
-        $this->assertSame(2, $this->run_(111.00));
+        $this->assertSame(0, $this->run_(111.00));
 
-        $this->assertFalse($this->reload($vt)->active);
-        $this->assertNull($attacker->refresh()->push_token);
-        $this->assertSame('ExponentPushToken[victim]', $victim->refresh()->push_token);
+        Http::assertSentCount(2); // una richiesta per blocco
+        $this->assertNothingRetired(150);
+        $withCount = array_values(array_filter($logs->getArrayCopy(), fn ($l) => $l[0] === 'warning' && isset($l[1]['non_inviati'])));
+        // ThresholdChecker chiama send() una volta per blocco: un riepilogo per chiamata.
+        $this->assertCount(2, $withCount);
+        $this->assertSame(150, $withCount[0][1]['non_inviati'] + $withCount[1][1]['non_inviati']);
+        $this->assertStringNotContainsString('ExponentPushToken', json_encode($withCount));
+    }
+
+    public function test_all_foreign_chunk_does_not_block_next_chunk(): void
+    {
+        Http::fake([self::EXPO => Http::sequence()
+            ->push($this->expoError('UNAUTHORIZED'), 401)
+            ->push(['data' => $this->oks(50)])]);
+        $this->many(150);
+        $order = Threshold::orderBy('installation_id')->orderBy('kind')->pluck('installation_id')->all();
+
+        $this->assertSame(50, $this->run_(111.00));
+
+        Http::assertSentCount(2);
+        $this->assertSame(100, Threshold::where('active', true)->count());
+        $this->assertTrue(Threshold::whereIn('installation_id', array_slice($order, 0, 100))->where('active', true)->count() === 100);
+        $this->assertSame(0, Installation::whereNull('push_token')->count());
+        $this->assertSame(50, Threshold::whereIn('installation_id', array_slice($order, 100))->where('active', false)->whereNotNull('triggered_at')->count());
+    }
+
+    private function mixedThree(): array
+    {
+        $a = $this->installation('ExponentPushToken[a]');
+        $f = $this->installation('ExponentPushToken[foreign]');
+        $b = $this->installation('ExponentPushToken[b]');
+        foreach ([$a, $f, $b] as $i) {
+            $this->threshold($i, 'max', '110.00');
+        }
+
+        return [$a, $f, $b];
+    }
+
+    public function test_foreign_group_rejected_when_our_group_delivered(): void
+    {
+        Http::fake([self::EXPO => function (Request $req) {
+            $to = array_column($req->data(), 'to');
+            if (count($to) > 1 && in_array('ExponentPushToken[foreign]', $to, true)) {
+                return Http::response($this->foreignDetails(), 400);
+            }
+
+            return in_array('ExponentPushToken[foreign]', $to, true)
+                ? Http::response($this->expoError('UNAUTHORIZED'), 401)
+                : Http::response(['data' => array_map(fn () => ['status' => 'ok'], $to)]);
+        }]);
+        [$a, $f, $b] = $this->mixedThree();
+
+        $this->assertSame(3, $this->run_(111.00));
+
+        $this->assertNull($f->refresh()->push_token);
+        $this->assertSame('ExponentPushToken[a]', $a->refresh()->push_token);
+        $this->assertSame('ExponentPushToken[b]', $b->refresh()->push_token);
         $this->assertSame(0, Threshold::where('active', true)->count());
     }
 
-    public function test_bad_credentials_401_stops_the_run(): void
+    public function test_split_with_all_groups_unauthorized_clears_nothing(): void
     {
-        Http::fake([
-            self::EXPO => Http::response($this->expoError('UNAUTHORIZED'), 401),
-            self::RECEIPTS => Http::response($this->expoError('UNAUTHORIZED'), 401),
-        ]);
+        Http::fake([self::EXPO => function (Request $req) {
+            return count($req->data()) > 1
+                ? Http::response($this->foreignDetails(), 400)
+                : Http::response($this->expoError('UNAUTHORIZED'), 401);
+        }]);
+        $this->mixedThree();
+
+        $this->assertSame(0, $this->run_(111.00));
+
+        $this->assertNothingRetired(3);
+    }
+
+    public function test_single_403_rejected_only_with_evidence(): void
+    {
+        // Caso A: un singolo ok e uno 403 (corpo Expo): solo il 403 viene azzerato.
+        $this->fakeChunkRejectedThenSingles([Http::response($this->expoError('FORBIDDEN'), 403)]);
+        $this->many(3);
+
+        $this->assertSame(3, $this->run_(111.00));
+
+        $this->assertSame(1, Installation::whereNull('push_token')->count());
+        $this->assertSame(0, Threshold::where('active', true)->count());
+    }
+
+    public function test_single_403_without_evidence_clears_nothing(): void
+    {
+        // Caso B: tutti i singoli 403: nessuna prova che i messaggi siano il problema.
+        $forbidden = Http::response($this->expoError('FORBIDDEN'), 403);
+        $this->fakeChunkRejectedThenSingles([$forbidden, $forbidden, $forbidden]);
         $this->many(3);
 
         $this->assertSame(0, $this->run_(111.00));
 
-        $this->assertLessThanOrEqual(2, count(Http::recorded()));
         $this->assertNothingRetired(3);
     }
 
-    public function test_credentials_check_runs_once_per_send(): void
+    public function test_non_expo_401_stops_the_run(): void
     {
-        $receipts = 0;
-        Http::fake([
-            self::RECEIPTS => function () use (&$receipts) {
-                $receipts++;
+        $this->fakeChunkRejectedThenSingles([Http::response('<html>Unauthorized</html>', 401)]);
+        $this->many(3);
 
-                return Http::response(['data' => []]);
-            },
-            // blocco rifiutato con 401, e ogni singolo risponde 401: la verifica passa e va fatta una volta sola
-            self::EXPO => Http::response($this->expoError('UNAUTHORIZED'), 401),
-        ]);
-        $this->many(4);
+        $this->assertSame(0, $this->run_(111.00));
 
-        $this->assertSame(4, $this->run_(111.00));
+        $this->assertNothingRetired(3);
+    }
 
-        $this->assertSame(1, $receipts);
-        $this->assertSame(4, Installation::whereNull('push_token')->count());
+    public function test_ticket_order_is_preserved_across_groups(): void
+    {
+        Http::fake([self::EXPO => function (Request $req) {
+            $to = array_column($req->data(), 'to');
+            if (count($to) === 3) {
+                return Http::response($this->foreignDetails(), 400);
+            }
+
+            return in_array('ExponentPushToken[foreign]', $to, true)
+                ? Http::response($this->expoError('UNAUTHORIZED'), 401)
+                : Http::response(['data' => array_map(fn () => ['status' => 'ok'], $to)]);
+        }]);
+        [$a, $f, $b] = $this->mixedThree();
+
+        $this->run_(111.00);
+
+        $this->assertSame('ExponentPushToken[a]', $a->refresh()->push_token);
+        $this->assertSame('ExponentPushToken[b]', $b->refresh()->push_token);
+        $this->assertNull($f->refresh()->push_token);
+        $this->assertSame(0, Threshold::where('active', true)->count());
     }
 
     public function test_non_expo_error_body_stops_the_run(): void
