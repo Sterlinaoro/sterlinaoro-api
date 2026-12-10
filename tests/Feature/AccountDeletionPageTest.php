@@ -189,6 +189,28 @@ class AccountDeletionPageTest extends TestCase
         }
     }
 
+    /** Form action e risorse sono relativi: non seguono lo schema (http/https) della richiesta e la CSP `'self'` li accetta. */
+    public function test_pages_use_relative_urls_for_forms_and_resources(): void
+    {
+        Queue::fake();
+        $pagine = [
+            'modulo email' => $this->get('/cancella-account'),
+            'modulo codice' => $this->post('/cancella-account/codice', ['email' => 'mario@example.it']),
+        ];
+        for ($i = 0; $i < 5; $i++) {
+            $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
+        }
+        $pagine['429'] = $this->post('/cancella-account/codice', ['email' => 'mario@example.it'])->assertStatus(429);
+
+        foreach ($pagine as $nome => $risposta) {
+            $html = $risposta->getContent();
+            $this->assertSame(0, preg_match('/(?:href|action|src)="(?:https?:)?\/\//i', $html), "{$nome}: URL assoluto");
+            $this->assertStringContainsString('href="/pagina.css"', $html, $nome);
+        }
+        $this->assertStringContainsString('action="/cancella-account/codice"', $pagine['modulo email']->getContent());
+        $this->assertStringContainsString('action="/cancella-account/conferma"', $pagine['modulo codice']->getContent());
+    }
+
     public function test_invalid_email_is_rejected(): void
     {
         Queue::fake();
@@ -212,7 +234,7 @@ class AccountDeletionPageTest extends TestCase
             ->assertSee('Hai fatto troppi tentativi. Per sicurezza, riprova più tardi.', false)
             ->assertDontSee('tra circa un', false)
             ->assertSee('Torna alla pagina di cancellazione')
-            ->assertSee(route('account-deletion.show'), false)
+            ->assertSee('href="/cancella-account"', false)
             ->assertDontSee('Too Many Requests');
     }
 

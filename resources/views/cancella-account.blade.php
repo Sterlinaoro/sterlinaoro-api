@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
     <title>Cancella il tuo account – SterlinaOro</title>
-    <link rel="stylesheet" href="{{ asset('pagina.css') }}">
+    <link rel="stylesheet" href="/pagina.css">
 </head>
 <body>
 <main>
@@ -20,14 +20,14 @@
     @endisset
 
     @if ($step === 'email')
-        <form method="post" action="{{ route('account-deletion.code') }}">
+        <form method="post" action="{{ route('account-deletion.code', [], false) }}">
             @csrf
             <label for="email">Indirizzo email dell'account</label>
             <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
             <button type="submit">Invia il codice</button>
         </form>
     @elseif ($step === 'code')
-        <form method="post" action="{{ route('account-deletion.confirm') }}">
+        <form method="post" action="{{ route('account-deletion.confirm', [], false) }}">
             @csrf
             <input type="hidden" name="email" value="{{ $email }}">
             <label for="codice">Codice a 6 cifre ricevuto per email</label>
