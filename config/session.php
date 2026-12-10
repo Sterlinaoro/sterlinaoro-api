@@ -1,6 +1,11 @@
 <?php
 
-use Illuminate\Support\Str;
+// R46: SESSION_SECURE_COOKIE vuoto (`KEY=` nel .env) vale "non impostato": in produzione il cookie e' secure.
+// Calcolato una volta sola: nome del cookie e flag `secure` non possono divergere.
+$secureCookie = env('SESSION_SECURE_COOKIE');
+$secureCookie = ($secureCookie === null || $secureCookie === '')
+    ? env('APP_ENV') === 'production'
+    : (bool) $secureCookie;
 
 return [
 
@@ -127,9 +132,10 @@ return [
     |
     */
 
+    // S7: con il cookie secure il nome ha il prefisso __Host- (il browser lo accetta solo con Secure, path / e senza dominio).
     'cookie' => env(
         'SESSION_COOKIE',
-        Str::slug((string) env('APP_NAME', 'laravel')).'-session'
+        $secureCookie ? '__Host-sto_session' : 'sto_session'
     ),
 
     /*
@@ -169,7 +175,8 @@ return [
     |
     */
 
-    'secure' => env('SESSION_SECURE_COOKIE'),
+    // Vero per default in produzione.
+    'secure' => $secureCookie,
 
     /*
     |--------------------------------------------------------------------------

@@ -6,6 +6,7 @@ use App\Models\Installation;
 use App\Models\Threshold;
 use App\Push\ExpoPushClient;
 use App\Push\PushUnavailableException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -26,7 +27,10 @@ class ThresholdChecker
         try {
             $this->process($eurG, $count);
         } catch (Throwable $e) {
-            Log::warning('Controllo soglie interrotto', ['error' => $e::class.': '.$e->getMessage()]);
+            // Eccezioni del database: solo la classe. Il messaggio di una QueryException contiene i valori dei binding
+            // (codici push, id): non finiscono nel log.
+            $database = $e instanceof QueryException || $e instanceof \PDOException;
+            Log::warning('Controllo soglie interrotto', ['error' => $database ? $e::class : $e::class.': '.$e->getMessage()]);
         }
 
         return $count;
@@ -101,7 +105,7 @@ class ThresholdChecker
 
             return 1;
         }
-        if ($status === 'error' && $error === 'DeviceNotRegistered') {
+        if ($status === 'error' && in_array($error, ['DeviceNotRegistered', ExpoPushClient::REJECTED], true)) {
             // Solo se il codice è ancora quello appena rifiutato (nel frattempo l'app può averne inviato uno nuovo).
             Installation::query()
                 ->whereKey($threshold->installation_id)
@@ -112,8 +116,12 @@ class ThresholdChecker
             return 1;
         }
 
+        // NonInviato: nessuna prova sul messaggio (credenziali o progetto); soglia e codice restano, il riepilogo sta nel client.
+        if ($status === 'error' && $error === ExpoPushClient::NOT_SENT) {
+            return 0;
+        }
+
         Log::warning('Notifica soglia non inviata', [
-            'installation' => $threshold->installation_id,
             'error' => is_string($error) ? $error : ($status ?? 'ticket non valido'),
         ]);
 

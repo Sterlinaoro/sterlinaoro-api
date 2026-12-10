@@ -23,13 +23,21 @@ class SendAccountDeletionCode implements ShouldBeEncrypted, ShouldQueue
 
     public int $backoff = 30;
 
-    /** @param string $email Email gia normalizzata. */
-    public function __construct(public string $email) {}
+    /**
+     * @param  string  $email  Email gia normalizzata.
+     * @param  string  $richiesta  Richiesta salvata nella sessione della pagina: il codice vale solo con questa.
+     */
+    public function __construct(public string $email, public string $richiesta) {}
 
     public function handle(LoginCodeService $codes): void
     {
-        if (User::where('email', $this->email)->exists()) {
-            $codes->issue($this->email);
-        }
+        // Per ogni email valida si crea la riga del codice; l'email parte solo se l'account esiste. Cosi tetto di errori,
+        // 429 e lavoro sul database sono identici per email registrate e non.
+        $codes->issue(
+            $this->email,
+            forDeletion: true,
+            richiesta: $this->richiesta,
+            inviaEmail: User::where('email', $this->email)->exists(),
+        );
     }
 }

@@ -8,7 +8,7 @@ use Illuminate\Mail\Mailables\Envelope;
 
 class LoginCodeMail extends Mailable
 {
-    public function __construct(public string $code) {}
+    public function __construct(#[\SensitiveParameter] public string $code) {}
 
     public function envelope(): Envelope
     {

@@ -52,6 +52,7 @@ class ZohoLeadClient
         }
 
         return Http::timeout(15)
+            ->withoutRedirecting()
             ->withHeaders(['Authorization' => 'Zoho-oauthtoken '.$token])
             ->asJson()
             ->post(rtrim(config('sterlinaoro.zoho.api_domain'), '/').'/crm/v6/Leads', [
@@ -67,7 +68,7 @@ class ZohoLeadClient
         }
 
         $cfg = config('sterlinaoro.zoho');
-        $response = Http::timeout(15)->asForm()->post(rtrim($cfg['accounts_url'], '/').'/oauth/v2/token', [
+        $response = Http::timeout(15)->withoutRedirecting()->asForm()->post(rtrim($cfg['accounts_url'], '/').'/oauth/v2/token', [
             'grant_type' => 'refresh_token',
             'client_id' => $cfg['client_id'],
             'client_secret' => $cfg['client_secret'],

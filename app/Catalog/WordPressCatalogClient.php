@@ -2,6 +2,7 @@
 
 namespace App\Catalog;
 
+use App\Support\CacheNegativa;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -9,6 +10,9 @@ use Throwable;
 
 class WordPressCatalogClient
 {
+    /** Chiave della cache negativa: dopo un errore di WordPress la chiamata sta in pausa (CacheNegativa). */
+    private const NEGATIVE_KEY = 'wp.errore.catalogo';
+
     /**
      * @return array<string, mixed>|null il payload validato, null se la risposta non è valida
      */
@@ -21,18 +25,24 @@ class WordPressCatalogClient
             return null;
         }
 
+        if (CacheNegativa::attiva(self::NEGATIVE_KEY)) {
+            return null;
+        }
+
         $base = rtrim((string) config('sterlinaoro.wp_base_url'), '/');
 
         try {
             $response = $this->http($key)->get($base.'/wp-json/sto-app/v1/catalogo');
         } catch (Throwable $e) {
             Log::warning('catalogo: richiesta a WordPress fallita', ['errore' => $e::class]);
+            CacheNegativa::segna(self::NEGATIVE_KEY);
 
             return null;
         }
 
         if (! $response->successful()) {
             Log::warning('catalogo: risposta di WordPress non riuscita', ['status' => $response->status()]);
+            CacheNegativa::segna(self::NEGATIVE_KEY);
 
             return null;
         }
@@ -56,6 +66,7 @@ class WordPressCatalogClient
     {
         return Http::timeout(10)
             ->withHeaders(['User-Agent' => 'sterlinaoro-api/1.0', 'X-STO-App-Key' => $key])
+            ->withoutRedirecting()
             ->acceptJson();
     }
 

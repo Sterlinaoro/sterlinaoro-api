@@ -31,7 +31,7 @@ class HealthTest extends TestCase
     {
         $this->getJson('https://localhost/v1/health')
             ->assertOk()
-            ->assertHeader('Strict-Transport-Security', 'max-age=31536000');
+            ->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
 
     public function test_security_headers_on_api_and_web_page(): void

@@ -6,7 +6,7 @@
 # Manifest ~/sto-n52-payload/deploy/<Dx>.manifest, una riga per file:
 #   <percorso relativo a wp-content> <md5 prima | NEW> <md5 dopo>
 # Garanzie: MD5 di partenza e del carico controllati, php -l sui .php, token_get_all(TOKEN_PARSE) su functions.php,
-# backup in uploads/sto-backups/ prima di scrivere, scrittura atomica (temp + mv), rilettura degli MD5,
+# backup in ~/sto-backups/<ambiente>/ (fuori da public_html) prima di scrivere, scrittura atomica (temp + mv), rilettura degli MD5,
 # ripristino automatico se una scrittura non torna, svuotamento della cache.
 set -euo pipefail
 ENV="${1:-}"; DX="${2:-}"; MODE="${3:-dry}"; RB="${4:-}"
@@ -14,6 +14,8 @@ case "$ENV" in staging27.sterlinaoro.it|sterlinaoro.it) ;; *) echo "ambiente non
 [[ "$DX" =~ ^D[0-9]+$ ]] || { echo "rilascio non valido: $DX"; exit 1; }
 case "$MODE" in dry|apply|rollback) ;; *) echo "modo non valido: $MODE"; exit 1;; esac
 ROOT="$HOME/www/$ENV/public_html"; WPC="$ROOT/wp-content"
+# Backup FUORI da public_html: sotto uploads il server web serve i file statici (json, txt, html...) senza leggere .htaccess.
+BK="$HOME/sto-backups/$ENV"
 P="$HOME/sto-n52-payload"; MAN="$P/deploy/$DX.manifest"; SRC="$P/deploy/releases/$DX/wp-content"
 md5() { md5sum "$1" | cut -d' ' -f1; }
 purge() { (cd "$ROOT" && wp sg purge 2>&1 | tail -1) || true; }
@@ -38,7 +40,7 @@ restore() {  # $1 = cartella di backup
 
 if [ "$MODE" = rollback ]; then
 	[ -n "$RB" ] && [ -d "$RB" ] || { echo "cartella di backup non valida: $RB"; exit 1; }
-	case "$RB" in "$WPC/uploads/sto-backups/n52-$DX-"*) ;; *) echo "non è un backup di $DX in questo ambiente: $RB"; exit 1;; esac
+	case "$RB" in "$BK/n52-$DX-"*) ;; *) echo "non è un backup di $DX in questo ambiente: $RB"; exit 1;; esac
 	restore "$RB"; purge; echo "rollback di $DX completato"; exit 0
 fi
 
@@ -67,7 +69,7 @@ done < "$MAN"
 [ "$TODO" -eq 1 ] || { echo "già applicato: niente da fare"; exit 0; }
 [ "$MODE" = apply ] || { echo "--- dry-run: nessuna scrittura"; exit 0; }
 
-TS=$(date -u +%Y%m%d-%H%M%S); B="$WPC/uploads/sto-backups/n52-$DX-${ENV%%.*}-$TS"
+TS=$(date -u +%Y%m%d-%H%M%S); B="$BK/n52-$DX-${ENV%%.*}-$TS"
 mkdir -p "$B/files"; : > "$B/NEW-FILES.txt"; cp "$MAN" "$B/"
 FAILW=0
 while read -r path before after; do

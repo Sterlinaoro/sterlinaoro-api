@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\LogSicurezza;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -31,28 +32,33 @@ class RejectPortfolioFields
             return $next($request);
         }
 
-        if ($this->containsForbiddenKey($request->all())) {
+        $trovati = [];
+        $this->collectForbiddenKeys($request->all(), $trovati);
+
+        if ($trovati !== []) {
+            // Solo i nomi vietati (dall'elenco fisso, in minuscolo), mai i valori né chiavi scelte dal chiamante.
+            $nomi = array_keys($trovati);
+            sort($nomi);
+            LogSicurezza::avviso('Campi di portafoglio rifiutati', $request, ['campi' => $nomi]);
+
             return response()->json(['error' => 'campo_non_ammesso'], 422);
         }
 
         return $next($request);
     }
 
-    private function containsForbiddenKey(mixed $data): bool
+    /** @param array<string, true> $trovati nomi vietati incontrati, a qualsiasi profondita */
+    private function collectForbiddenKeys(mixed $data, array &$trovati): void
     {
         if (! is_array($data)) {
-            return false;
+            return;
         }
 
         foreach ($data as $key => $value) {
-            if (is_string($key) && in_array(strtolower($key), self::FORBIDDEN_KEYS, true)) {
-                return true;
+            if (is_string($key) && in_array($nome = strtolower($key), self::FORBIDDEN_KEYS, true)) {
+                $trovati[$nome] = true;
             }
-            if ($this->containsForbiddenKey($value)) {
-                return true;
-            }
+            $this->collectForbiddenKeys($value, $trovati);
         }
-
-        return false;
     }
 }

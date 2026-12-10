@@ -45,7 +45,7 @@ class Installation extends Model
         return $this->hasMany(Threshold::class);
     }
 
-    public static function findByCredential(string $id, string $secret): ?self
+    public static function findByCredential(string $id, #[\SensitiveParameter] string $secret): ?self
     {
         $installation = static::find($id);
 

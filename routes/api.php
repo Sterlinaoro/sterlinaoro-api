@@ -10,10 +10,10 @@ use App\Http\Controllers\QuoteRequestController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
-    Route::get('/health', HealthController::class);
+    Route::get('/health', HealthController::class)->middleware('throttle:health');
 
     Route::post('/auth/code', [AuthController::class, 'code'])->middleware('throttle:auth-code');
-    Route::post('/auth/verify', [AuthController::class, 'verify']);
+    Route::post('/auth/verify', [AuthController::class, 'verify'])->middleware('throttle:auth-verify');
 
     Route::post('/installations', [InstallationController::class, 'store'])
         ->middleware('throttle:installations')->name('installations.store');
@@ -26,7 +26,7 @@ Route::prefix('v1')->group(function () {
         Route::put('/installation/thresholds', [InstallationController::class, 'updateThresholds']);
     });
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'throttle:account-api'])->group(function () {
         Route::get('/account', [AccountController::class, 'show']);
         Route::delete('/account', [AccountController::class, 'destroy']);
         Route::post('/auth/logout', [AccountController::class, 'logout']);

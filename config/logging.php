@@ -1,5 +1,6 @@
 <?php
 
+use App\Logging\MaskEmails;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -54,8 +55,8 @@ return [
 
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', (string) env('LOG_STACK', 'single')),
-            'tap' => [\App\Logging\MaskEmails::class],
+            'channels' => explode(',', (string) (env('LOG_STACK') ?: 'daily')),
+            'tap' => [MaskEmails::class],
             'ignore_exceptions' => false,
         ],
 
@@ -70,7 +71,7 @@ return [
             'driver' => 'daily',
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
-            'max_files' => env('LOG_DAILY_DAYS', 14),
+            'max_files' => filter_var(env('LOG_DAILY_DAYS'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 14,
             'replace_placeholders' => true,
         ],
 
