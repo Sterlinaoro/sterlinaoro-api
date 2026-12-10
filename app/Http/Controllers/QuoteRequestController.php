@@ -40,7 +40,8 @@ class QuoteRequestController extends Controller
             'voci' => ['nullable', 'array', 'max:30'],
             'voci.*.descrizione' => ['required', 'string', 'max:120', 'regex:'.self::UNA_RIGA],
             'voci.*.quantita' => ['required', 'integer', 'min:1', 'max:10000'],
-            'voci.*.fino_g' => ['nullable', 'numeric', 'min:0', 'max:10000'],
+            // Massimo di peso di un lingotto: stesso valore dell'app (PESO_MAX_G = 100000 in src/portfolio/quoteDraft.ts, testo A-141).
+            'voci.*.fino_g' => ['nullable', 'numeric', 'min:0', 'max:100000'],
             'testo_libero' => ['nullable', 'string', 'max:1000', 'regex:'.self::SOLO_A_CAPO],
             'nome' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
             'cognome' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],

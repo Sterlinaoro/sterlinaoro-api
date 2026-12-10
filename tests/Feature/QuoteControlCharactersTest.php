@@ -133,6 +133,7 @@ class QuoteControlCharactersTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    /** Contratto con l'app: PESO_MAX_G = 100000 (src/portfolio/quoteDraft.ts), testo A-141 «da 5 a 100000 g». */
     public function test_fino_g_is_bounded(): void
     {
         // json_encode non sa scrivere INF: il letterale 1e999 si manda come JSON grezzo (PHP lo decodifica in INF).
@@ -143,10 +144,10 @@ class QuoteControlCharactersTest extends TestCase
             'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_AUTHORIZATION' => 'Bearer '.$token,
         ], $raw)->assertStatus(422)->assertJsonValidationErrors('voci.0.fino_g');
 
-        $r = $this->quote([], [['descrizione' => 'x', 'quantita' => 1, 'fino_g' => 10000.01]])->assertStatus(422);
-        $this->assertSame('Il campo fino (g) non può essere maggiore di 10000.', $r->json('errors')['voci.0.fino_g'][0]);
+        $r = $this->quote([], [['descrizione' => 'x', 'quantita' => 1, 'fino_g' => 100001]])->assertStatus(422);
+        $this->assertSame('Il campo fino (g) non può essere maggiore di 100000.', $r->json('errors')['voci.0.fino_g'][0]);
 
-        $this->quote([], [['descrizione' => 'x', 'quantita' => 1, 'fino_g' => 10000]])->assertCreated();
+        $this->quote([], [['descrizione' => 'x', 'quantita' => 1, 'fino_g' => 100000]])->assertCreated();
     }
 
     public function test_fino_g_as_text_inf_is_rejected(): void
