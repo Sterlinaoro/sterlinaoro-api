@@ -31,14 +31,20 @@ class AuthCodeTest extends TestCase
         return $code;
     }
 
+    /** Risposta esatta: solo `stato` e `richiesta` (32 caratteri esadecimali). */
+    private function assertExactRichiesta($risposta): void
+    {
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', (string) $risposta->json('richiesta'));
+        $risposta->assertExactJson(['stato' => 'inviato', 'richiesta' => $risposta->json('richiesta')]);
+    }
+
     public function test_code_request_always_202_and_sends_mail(): void
     {
         Mail::fake();
 
-        $this->postJson('/v1/auth/code', ['email' => ' Mario@Example.IT '])
-            ->assertStatus(202)
-            ->assertJson(['stato' => 'inviato'])
-            ->assertJsonStructure(['stato', 'richiesta']);
+        $risposta = $this->postJson('/v1/auth/code', ['email' => ' Mario@Example.IT '])
+            ->assertStatus(202);
+        $this->assertExactRichiesta($risposta);
 
         Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('mario@example.it'));
         $this->assertMatchesRegularExpression('/^\d{6}$/', Mail::sent(LoginCodeMail::class)->first()->code);
@@ -182,8 +188,9 @@ class AuthCodeTest extends TestCase
                 && ($context['exception'] ?? null) === \RuntimeException::class;
         });
 
-        $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])
-            ->assertStatus(202)->assertJson(['stato' => 'inviato'])->assertJsonStructure(['stato', 'richiesta']);
+        $risposta = $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])
+            ->assertStatus(202);
+        $this->assertExactRichiesta($risposta);
     }
 
     public function test_correct_code_works_on_fifth_attempt_and_terms_retry_keeps_attempts(): void

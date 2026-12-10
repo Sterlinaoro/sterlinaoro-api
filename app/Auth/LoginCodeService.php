@@ -108,9 +108,11 @@ class LoginCodeService
      * Crea un nuovo codice (cancellando i precedenti), legato a una richiesta, e lo invia per email. Restituisce la
      * richiesta in chiaro (data o generata): chi verifica deve presentarla. Con $forDeletion l'email e' quella della
      * pagina di cancellazione dell'account (stesso codice e stessa durata, oggetto e testo propri).
+     * Con $inviaEmail = false la riga si crea come sempre (codice casuale compreso) ma non parte alcuna email: la pagina
+     * di cancellazione lo usa per le email senza account, cosi tetto e lavoro sul database non rivelano se l'account esiste.
      * Revisori ed email bloccate dal tetto: nessuna riga e nessuna email, ma si restituisce comunque una richiesta.
      */
-    public function issue(string $email, bool $forDeletion = false, ?string $richiesta = null): string
+    public function issue(string $email, bool $forDeletion = false, ?string $richiesta = null, bool $inviaEmail = true): string
     {
         $email = self::normalize($email);
         $richiesta ??= self::nuovaRichiesta();
@@ -131,6 +133,10 @@ class LoginCodeService
                 'created_at' => now(),
             ]);
         });
+
+        if (! $inviaEmail) {
+            return $richiesta;
+        }
 
         try {
             Mail::to($email)->send($forDeletion ? new AccountDeletionCodeMail($code) : new LoginCodeMail($code));
@@ -183,7 +189,14 @@ class LoginCodeService
             ->where('attempts', '<', self::MAX_ATTEMPTS)
             ->increment('attempts');
 
-        if ($claimed === 0 || ! hash_equals($row->code_hash, $this->hash($code))) {
+        // Posto perso (verifiche parallele sulla stessa richiesta): non e' un codice sbagliato, non conta nel tetto.
+        if ($claimed === 0) {
+            $this->logWarning('Verifica del codice non riuscita', $email, ['motivo' => 'richiesta']);
+
+            return false;
+        }
+
+        if (! hash_equals($row->code_hash, $this->hash($code))) {
             $this->logWarning('Verifica del codice non riuscita', $email, ['motivo' => 'codice']);
 
             // La finestra parte dal primo errore (RateLimiter::hit non la rinnova).

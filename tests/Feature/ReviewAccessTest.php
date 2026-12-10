@@ -77,12 +77,13 @@ class ReviewAccessTest extends TestCase
 
         $review = $this->postJson('/v1/auth/code', ['email' => self::EMAIL]);
 
-        // Stessa risposta (la richiesta e' casuale, quindi cambia solo quella): non rivela l'email dei revisori.
-        $review->assertStatus(202)->assertJson(['stato' => 'inviato'])->assertJsonStructure(['stato', 'richiesta']);
+        // Stessa risposta byte per byte: la richiesta e' casuale e si maschera in entrambe, ma deve esserci (32 esadecimali).
+        $review->assertStatus(202)->assertExactJson(['stato' => 'inviato', 'richiesta' => $review->json('richiesta')]);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $review->json('richiesta'));
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $normal->json('richiesta'));
+        $maschera = fn ($r) => str_replace($r->json('richiesta'), 'RICHIESTA', $r->getContent());
         $this->assertSame($normal->getStatusCode(), $review->getStatusCode());
-        $this->assertSame(array_keys($normal->json()), array_keys($review->json()));
-        $this->assertSame($normal->json('stato'), $review->json('stato'));
+        $this->assertSame($maschera($normal), $maschera($review));
         Mail::assertNothingSent();
         $this->assertSame(0, DB::table('login_codes')->count());
     }

@@ -7,10 +7,12 @@ use App\Jobs\SendAccountDeletionCode;
 use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
+use App\Support\ChiaveLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
 class AccountDeletionPageTest extends TestCase
@@ -116,24 +118,75 @@ class AccountDeletionPageTest extends TestCase
             ->assertOk()->assertSee('Codice non valido o scaduto.');
     }
 
-    public function test_confirm_checks_the_code_also_for_unknown_user(): void
+    public function test_confirm_does_the_same_work_for_registered_and_unregistered_emails(): void
     {
-        // Codice chiesto per un'email senza account: la verifica avviene comunque (stesso lavoro sul database nei
-        // due casi), ma senza account non si cancella nulla e il messaggio è lo stesso. La richiesta sta in sessione.
+        // Flusso reale della pagina, ciascuna email nella sua sessione: richiesta del codice, job accodato, conferma
+        // sbagliata. Stessa risposta e stesso lavoro sul database; l'email parte solo per l'account registrato.
         Mail::fake();
-        $richiesta = LoginCodeService::nuovaRichiesta();
-        app(LoginCodeService::class)->issue('nessuno@example.it', richiesta: $richiesta);
-        $code = Mail::sent(LoginCodeMail::class)->first()->code;
-        $wrong = $code === '000000' ? '111111' : '000000';
-        $this->withSession(['cancellazione.richiesta' => $richiesta]);
+        Queue::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+        $normalizza = fn (string $body, string $email) => preg_replace(
+            '/name="_token" value="[^"]*"/', '', str_replace($email, 'EMAIL', $body)
+        );
+        $corpi = [];
 
-        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $wrong])
-            ->assertOk()->assertSee('Codice non valido o scaduto.');
-        $this->assertEquals(1, DB::table('login_codes')->where('email', 'nessuno@example.it')->value('attempts'));
+        foreach (['mario@example.it', 'nessuno@example.it'] as $email) {
+            $this->flushSession();
+            $this->post('/cancella-account/codice', ['email' => $email])->assertOk();
+            Queue::pushed(SendAccountDeletionCode::class, fn ($j) => $j->email === $email)
+                ->first()->handle(app(LoginCodeService::class));
 
-        $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $code])
-            ->assertOk()->assertSee('Codice non valido o scaduto.')->assertDontSee('Account cancellato.');
-        $this->assertDatabaseCount('users', 0);
+            $corpi[$email] = $this->post('/cancella-account/conferma', ['email' => $email, 'codice' => '000000'])
+                ->assertOk()->assertSee('Codice non valido o scaduto.')->assertDontSee('Account cancellato.')
+                ->getContent();
+
+            $riga = DB::table('login_codes')->where('email', $email)->first();
+            $this->assertNotNull($riga);
+            $this->assertNotNull($riga->richiesta_hash);
+            $this->assertContains((int) $riga->attempts, [0, 1]); // 0 solo se '000000' fosse il codice vero
+        }
+
+        $this->assertSame(
+            $normalizza($corpi['mario@example.it'], 'mario@example.it'),
+            $normalizza($corpi['nessuno@example.it'], 'nessuno@example.it')
+        );
+        Mail::assertSent(AccountDeletionCodeMail::class, 1);
+        Mail::assertSent(AccountDeletionCodeMail::class, fn ($m) => $m->hasTo('mario@example.it'));
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_deletion_page_does_not_reveal_account_existence_via_cap(): void
+    {
+        Mail::fake();
+        Queue::fake();
+        User::factory()->create(['email' => 'mario@example.it']);
+        $ip = 0;
+
+        foreach (['mario@example.it', 'nessuno@example.it'] as $email) {
+            for ($giro = 0; $giro < 4; $giro++) {
+                // Un IP diverso per ogni giro: il limite di 30 verifiche all'ora per IP non interferisce.
+                $server = ['REMOTE_ADDR' => '192.0.2.'.(++$ip)];
+                $this->flushSession();
+                $this->withServerVariables($server)->post('/cancella-account/codice', ['email' => $email])->assertOk();
+                Queue::pushed(SendAccountDeletionCode::class, fn ($j) => $j->email === $email)
+                    ->last()->handle(app(LoginCodeService::class));
+                for ($i = 0; $i < 5; $i++) {
+                    $this->withServerVariables($server)
+                        ->post('/cancella-account/conferma', ['email' => $email, 'codice' => '000000'])->assertOk();
+                }
+            }
+
+            // Si azzera il limite orario per email delle richieste di codice (5/h): il 429 deve venire dal tetto di errori.
+            $chiaveThrottle = md5('auth-code'.ChiaveLimiter::per('email', $email));
+            $this->assertGreaterThan(0, RateLimiter::attempts($chiaveThrottle));
+            RateLimiter::clear($chiaveThrottle);
+
+            // Tetto raggiunto allo stesso modo per entrambe: 429 su entrambe le richieste di codice.
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.(++$ip)])
+                ->post('/cancella-account/codice', ['email' => $email])->assertStatus(429);
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.(++$ip)])
+                ->postJson('/v1/auth/code', ['email' => $email])->assertStatus(429);
+        }
     }
 
     public function test_invalid_email_is_rejected(): void

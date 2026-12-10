@@ -31,8 +31,13 @@ class SendAccountDeletionCode implements ShouldBeEncrypted, ShouldQueue
 
     public function handle(LoginCodeService $codes): void
     {
-        if (User::where('email', $this->email)->exists()) {
-            $codes->issue($this->email, forDeletion: true, richiesta: $this->richiesta);
-        }
+        // Per ogni email valida si crea la riga del codice; l'email parte solo se l'account esiste. Cosi tetto di errori,
+        // 429 e lavoro sul database sono identici per email registrate e non.
+        $codes->issue(
+            $this->email,
+            forDeletion: true,
+            richiesta: $this->richiesta,
+            inviaEmail: User::where('email', $this->email)->exists(),
+        );
     }
 }

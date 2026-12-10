@@ -204,6 +204,32 @@ class CodeVerificationHardeningTest extends TestCase
         $this->assertStringNotContainsString($richiesta, json_encode($eventi));
     }
 
+    public function test_lost_claim_does_not_count_toward_the_failure_cap(): void
+    {
+        [$richiesta, $code] = $this->chiediCodice();
+        $hmac = substr(ChiaveLimiter::per('log-email', self::EMAIL), 0, 16);
+        $eventi = [];
+        Log::spy();
+        Log::shouldReceive('warning')->andReturnUsing(function ($message, $context = []) use (&$eventi) {
+            $eventi[] = [$message, $context];
+        });
+
+        // Verifica parallela: tra la ricerca della riga e il consumo del posto un'altra richiesta esaurisce i tentativi.
+        $fatto = false;
+        DB::beforeExecuting(function ($query) use (&$fatto) {
+            if (! $fatto && str_starts_with($query, 'update "login_codes" set "attempts" = "attempts" + 1')) {
+                $fatto = true;
+                DB::table('login_codes')->update(['attempts' => LoginCodeService::MAX_ATTEMPTS]);
+            }
+        });
+
+        $this->verifica($richiesta, $this->sbagliato($code))->assertStatus(422);
+
+        $this->assertTrue($fatto);
+        $this->assertSame(0, RateLimiter::attempts($this->chiaveTetto()));
+        $this->assertSame([['Verifica del codice non riuscita', ['motivo' => 'richiesta', 'email_hmac' => $hmac]]], $eventi);
+    }
+
     public function test_deletion_code_cannot_log_in_via_api(): void
     {
         Mail::fake();
