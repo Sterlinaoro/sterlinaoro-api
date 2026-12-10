@@ -36,7 +36,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo(fn () => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        // S4: ogni 429 (limitatori e tetti di errori) lascia un warning; la risposta resta quella di sempre.
+        // S4: le 429 (limitatori e tetti di errori) lasciano un warning: al massimo una riga al minuto per (messaggio, rotta, rete)
+        // e 300 righe l'ora in tutto; la risposta resta quella di sempre.
         $exceptions->render(function (ThrottleRequestsException $e, Request $request): ?Response {
             LogSicurezza::avviso('Limite di richieste superato', $request);
 
