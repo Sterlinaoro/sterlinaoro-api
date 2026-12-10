@@ -55,8 +55,40 @@ Sono stati corretti in 5a04239, 95d90ca e ffb85f2, e riesaminati da altre due re
 - IP reale del client: 21 richieste dalla stessa rete danno 429, una da un'altra rete passa. Senza questo il rilascio è bloccato.
 - I controlli già previsti dal Task 9.
 
-### Minori
-I minori M1–M17 di §6 e quelli emersi nelle revisioni delle correzioni sono nella sintesi per Enzo, che decide quali correggere prima della pubblicazione (piano, Task 19 Step 2).
+### Minori (decisione di Enzo del 10/12/2026, corretti lo stesso giorno)
+Enzo ha approvato la proposta: correggere quasi tutti i minori (M1–M17 di §6, S1–S17 nella sintesi) più tre punti emersi nelle revisioni delle correzioni (S18–S20). Le correzioni sono raccolte in quattro task. Ognuno ha avuto la sua revisione e un giro di correzione, poi una seconda revisione senza difetti importanti. Testa finale `cb1fe30`, 434 test verdi.
+
+| Minore | Stato | Task e commit |
+|---|---|---|
+| M1 Token che non scadono | **Chiuso**: scadenza dopo 180 giorni senza uso, pulizia giornaliera (`tokens:prune`). «Esci da tutti i dispositivi» rimandato | MS2: 06f2f09, 6b7d651 |
+| M2 Accesso dei revisori degli store | **Chiuso**: percorso normale con email vera, solo il codice fisso; tempi di risposta uguali | MS2 |
+| M3 Codici non legati allo scopo | **Chiuso** con D3 | — |
+| M4 Log di sicurezza e rotazione | **Chiuso**: canale giornaliero (14 giorni), avvisi senza dati in chiaro, al massimo una riga al minuto per rete e 300 l'ora | MS4: 7f1db31..3c12528, 79c4a76 |
+| M5 `Cache-Control: no-store` | **Chiuso** | MS3: 87afaf6 |
+| M6 HSTS e HTTP in chiaro | **Chiuso**: `includeSubDomains`; `v1/*` in http → 403, la pagina → 301 | MS3: 87afaf6, ac86930 |
+| M7 Pagina di cancellazione senza CSP | **Chiuso**: CSP, `frame-ancestors`, cookie `__Host-` | MS3: 87afaf6, ac86930 |
+| M8 Guardie sulla configurazione di produzione | **Chiuso**: l'avvio si blocca con un `.env` di produzione pericoloso; un valore vuoto vale «non impostato» | MS3: 87afaf6, ac86930 |
+| M9 Testo libero della quotazione | **Chiuso**: niente caratteri di controllo né a capo nei campi brevi | MS4 |
+| M10 Cache negativa verso WordPress | **Chiuso** | MS1: 8a4478b; MS4 |
+| M11 Modulo del codice usato per mandare email | **Chiuso**: tetto orario complessivo (`STO_CODE_MAIL_HOURLY_CAP`, 100), revisori compresi | MS2 |
+| M12 Backup del rilascio WordPress | **Chiuso**: backup in `~/sto-backups/<ambiente>/`, fuori da `public_html` (su SiteGround la `.htaccess` non protegge i file statici, verificato il 10/12) | MS4: cb1fe30 |
+| M13 Stesso utente per servizio e WordPress | **Accettato** come rischio noto | — |
+| M14 Prove del §9 | **Chiuso**: le prove scorrono tutte le rotte reali | MS4 |
+| M15 Rotte inutili | **Chiuso**: `/up`, `/sanctum/csrf-cookie` e `storage` danno 404 | MS3: 87afaf6 |
+| M16 Un solo fattore | **Accettato**: le passkey sono previste nel Task 26 | — |
+| M17 Reindirizzamenti nelle chiamate in uscita | **Chiuso** | MS1: 8a4478b |
+| S18 Un rifiuto sistematico di Expo diverso da 401/403 | **Chiuso**: anche lì vale la regola della prova | MS1: 8a4478b |
+| S19 IPv6 raggruppato solo per /64 | **Chiuso**: secondo limite per /48 e avviso nel log | MS2 |
+| S20 Pagina «Troppi tentativi» | **Chiuso**: testo approvato da Enzo il 10/12 | MS2 |
+
+**Rischi residui aggiunti dai minori:**
+- Un REJECT sistematico di Expo costa il blocco più fino a 100 invii singoli a ogni giro, senza ripulire i codici. Prima l'azzeramento avveniva una volta sola.
+- Chi cancella l'account dall'app dopo 180 giorni senza uso riceve 401. L'app cancella i dati locali, ma sul servizio resta la sola email, senza token. Per cancellarla si usa la pagina web.
+- Durante un attacco il registro di sicurezza ha meno dettaglio. Chi ruota gli indirizzi dentro una /64 può esaurire il tetto orario e zittire il registro per quell'ora (minore rinviato alla revisione finale del ramo).
+- Oltre 100 richieste di codice in un'ora, anche gli utenti veri possono restare senza email fino all'ora successiva. Il tetto si regola con la quota di posta di SiteGround.
+- I backup dei rilasci WordPress precedenti restano in `wp-content/uploads/sto-backups/`, e i loro file statici si scaricano. Non contengono segreti (controllo del 10/12). Lo spostamento lo decide Enzo.
+
+Gli altri minori nati nelle revisioni delle correzioni sono nel registro di lavoro, per la revisione finale del ramo.
 
 ---
 
