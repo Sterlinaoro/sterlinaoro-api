@@ -67,6 +67,25 @@ class ProductionConfigGuardTest extends TestCase
         }
     }
 
+    public function test_min_app_version_must_be_empty_or_numeric_x_y_z(): void
+    {
+        foreach ([null, '', '1.1.0', '10.20.300'] as $valore) {
+            $this->bootProduction(['sterlinaoro.min_app_version' => $valore]);
+        }
+        $this->assertTrue(true);
+
+        foreach (['v1.1.0', '1.1', '1.1.0-beta', '1.1.0 ', "1.1.0\n", '1.1.x'] as $valore) {
+            $messaggio = null;
+            try {
+                $this->bootProduction(['sterlinaoro.min_app_version' => $valore]);
+            } catch (RuntimeException $e) {
+                $messaggio = $e->getMessage();
+            }
+            $this->assertNotNull($messaggio, 'STO_MIN_APP_VERSION = '.var_export($valore, true).' dovrebbe essere rifiutata.');
+            $this->assertStringContainsString('STO_MIN_APP_VERSION', $messaggio);
+        }
+    }
+
     public function test_outside_production_nothing_is_checked(): void
     {
         $this->app['env'] = 'local';

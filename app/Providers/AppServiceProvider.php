@@ -74,7 +74,7 @@ class AppServiceProvider extends ServiceProvider
      * nessuna email partirebbe e la rete di sicurezza del 502 non scatterebbe mai; `failover`, `sendmail` e gli altri
      * possono ricadere su `log`: si accetta solo `smtp` (anche ZeptoMail passa da lì).
      * Debug acceso: le pagine di errore mostrerebbero configurazione e segreti. URL non https (WordPress, Zoho):
-     * token e dati in chiaro. Token Expo vuoto: le push partirebbero senza autenticazione.
+     * token e dati in chiaro. Token Expo vuoto: le push partirebbero senza autenticazione. Versione minima dell'app non x.y.z: il controllo si spegnerebbe in silenzio.
      * I messaggi nominano solo le variabili, mai i valori.
      */
     private function ensureSafeConfigInProduction(): void
@@ -105,6 +105,12 @@ class AppServiceProvider extends ServiceProvider
 
         if (blank(config('sterlinaoro.expo_access_token'))) {
             throw new RuntimeException('STO_EXPO_ACCESS_TOKEN vuoto non ammesso in produzione: configurarlo nel file .env.');
+        }
+
+        // Versione minima dell'app: un valore come 'v1.1.0' non verrebbe mai riconosciuto e spegnerebbe il controllo senza avvisi.
+        $minima = (string) config('sterlinaoro.min_app_version');
+        if ($minima !== '' && preg_match('/^\d+\.\d+\.\d+\z/', $minima) !== 1) {
+            throw new RuntimeException('STO_MIN_APP_VERSION non valida: lasciarla vuota oppure scrivere x.y.z con soli numeri (ad esempio 1.2.0).');
         }
     }
 }
