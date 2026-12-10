@@ -15,24 +15,37 @@ use Illuminate\Support\Facades\Mail;
 
 class QuoteRequestController extends Controller
 {
+    /**
+     * S9 (R42): nessun carattere di controllo (a capo compreso) nei campi su una riga; nel testo libero resta ammesso
+     * solo \n (0x0A). Regola `regex` e non `not_regex`: il messaggio generico di `regex` e' gia in lang/it/validation.php.
+     */
+    private const UNA_RIGA = '/^[^\x00-\x1F\x7F]*$/';
+
+    private const SOLO_A_CAPO = '/^[^\x00-\x09\x0B-\x1F\x7F]*$/';
+
     public function store(Request $request, ZohoLeadClient $zoho): JsonResponse
     {
         $key = $request->header('Idempotency-Key');
         // Un'intestazione presente ma vuota o di soli spazi e una chiave non valida (non "assente").
         $request->merge(['idempotency_key' => $key !== null && trim($key) === '' ? 'vuota' : $key]);
 
+        // S9: a capo uniformi (\r\n e \r diventano \n) prima della convalida; così il testo arriva uguale a CRM ed email.
+        if (is_string($request->input('testo_libero'))) {
+            $request->merge(['testo_libero' => str_replace(["\r\n", "\r"], "\n", $request->input('testo_libero'))]);
+        }
+
         $data = $request->validate([
             'idempotency_key' => ['nullable', 'regex:/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i'],
             'tipo' => ['required', 'in:vendo,compro'],
             'voci' => ['nullable', 'array', 'max:30'],
-            'voci.*.descrizione' => ['required', 'string', 'max:120'],
+            'voci.*.descrizione' => ['required', 'string', 'max:120', 'regex:'.self::UNA_RIGA],
             'voci.*.quantita' => ['required', 'integer', 'min:1', 'max:10000'],
-            'voci.*.fino_g' => ['nullable', 'numeric', 'min:0'],
-            'testo_libero' => ['nullable', 'string', 'max:1000'],
-            'nome' => ['required', 'string', 'max:60'],
-            'cognome' => ['required', 'string', 'max:60'],
+            'voci.*.fino_g' => ['nullable', 'numeric', 'min:0', 'max:10000'],
+            'testo_libero' => ['nullable', 'string', 'max:1000', 'regex:'.self::SOLO_A_CAPO],
+            'nome' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
+            'cognome' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
             'telefono' => ['required', 'regex:/^[0-9 +]{6,20}$/'],
-            'citta' => ['required', 'string', 'max:60'],
+            'citta' => ['required', 'string', 'max:60', 'regex:'.self::UNA_RIGA],
             'consenso' => ['accepted'],
         ], [
             'idempotency_key.regex' => 'La chiave della richiesta non è valida.',
