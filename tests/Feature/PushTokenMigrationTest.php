@@ -14,8 +14,9 @@ class PushTokenMigrationTest extends TestCase
 
     public function test_migration_clears_duplicate_tokens_keeping_the_latest(): void
     {
-        // Annulla solo l'ultima migrazione (l'indice unico): ora i codici doppi sono possibili.
-        Artisan::call('migrate:rollback', ['--step' => 1]);
+        // Annulla le ultime due migrazioni (richiesta_hash dei codici di accesso e indice unico): ora i codici doppi
+        // sono possibili.
+        Artisan::call('migrate:rollback', ['--step' => 2]);
 
         $row = fn (string $id, string $day, ?string $token) => [
             'id' => $id, 'secret_hash' => str_repeat('a', 64), 'push_token' => $token,

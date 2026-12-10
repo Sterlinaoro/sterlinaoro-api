@@ -45,7 +45,7 @@ class AccountDeletionPageTest extends TestCase
         $this->post('/cancella-account/codice', ['email' => ' Mario@Example.IT '])
             ->assertOk()->assertSee(self::SENT);
         Queue::assertPushed(SendAccountDeletionCode::class, 1);
-        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
+        Queue::pushed(SendAccountDeletionCode::class)->first()->handle(app(LoginCodeService::class));
 
         $code = Mail::sent(AccountDeletionCodeMail::class)->first()->code;
 
@@ -100,7 +100,7 @@ class AccountDeletionPageTest extends TestCase
         Queue::fake();
         User::factory()->create(['email' => 'mario@example.it']);
         $this->post('/cancella-account/codice', ['email' => 'mario@example.it']);
-        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
+        Queue::pushed(SendAccountDeletionCode::class)->first()->handle(app(LoginCodeService::class));
         $code = Mail::sent(AccountDeletionCodeMail::class)->first()->code;
         $wrong = $code === '000000' ? '111111' : '000000';
 
@@ -118,12 +118,14 @@ class AccountDeletionPageTest extends TestCase
 
     public function test_confirm_checks_the_code_also_for_unknown_user(): void
     {
-        // Codice chiesto dall'app per un'email senza account: la verifica avviene comunque (stesso lavoro sul
-        // database nei due casi), ma senza account non si cancella nulla e il messaggio è lo stesso.
+        // Codice chiesto per un'email senza account: la verifica avviene comunque (stesso lavoro sul database nei
+        // due casi), ma senza account non si cancella nulla e il messaggio è lo stesso. La richiesta sta in sessione.
         Mail::fake();
-        app(LoginCodeService::class)->issue('nessuno@example.it');
+        $richiesta = LoginCodeService::nuovaRichiesta();
+        app(LoginCodeService::class)->issue('nessuno@example.it', richiesta: $richiesta);
         $code = Mail::sent(LoginCodeMail::class)->first()->code;
         $wrong = $code === '000000' ? '111111' : '000000';
+        $this->withSession(['cancellazione.richiesta' => $richiesta]);
 
         $this->post('/cancella-account/conferma', ['email' => 'nessuno@example.it', 'codice' => $wrong])
             ->assertOk()->assertSee('Codice non valido o scaduto.');
@@ -161,7 +163,7 @@ class AccountDeletionPageTest extends TestCase
 
     public function test_over_the_limit_the_confirm_route_answers_429_with_the_italian_page(): void
     {
-        for ($i = 0; $i < 5; $i++) {
+        for ($i = 0; $i < 30; $i++) {
             $this->post('/cancella-account/conferma', ['email' => 'mario@example.it', 'codice' => '000000'])->assertOk();
         }
 

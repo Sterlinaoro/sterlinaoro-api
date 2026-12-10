@@ -14,10 +14,13 @@ class AuthCodeTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** Richiesta dell'ultimo codice chiesto con requestCode(). */
+    private string $richiesta = '';
+
     private function requestCode(string $email = 'mario@example.it'): string
     {
         Mail::fake();
-        $this->postJson('/v1/auth/code', ['email' => $email])->assertStatus(202);
+        $this->richiesta = $this->postJson('/v1/auth/code', ['email' => $email])->assertStatus(202)->json('richiesta');
         $code = null;
         Mail::assertSent(LoginCodeMail::class, function (LoginCodeMail $m) use (&$code) {
             $code = $m->code;
@@ -34,7 +37,8 @@ class AuthCodeTest extends TestCase
 
         $this->postJson('/v1/auth/code', ['email' => ' Mario@Example.IT '])
             ->assertStatus(202)
-            ->assertExactJson(['stato' => 'inviato']);
+            ->assertJson(['stato' => 'inviato'])
+            ->assertJsonStructure(['stato', 'richiesta']);
 
         Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $m) => $m->hasTo('mario@example.it'));
         $this->assertMatchesRegularExpression('/^\d{6}$/', Mail::sent(LoginCodeMail::class)->first()->code);
@@ -78,11 +82,11 @@ class AuthCodeTest extends TestCase
     public function test_email_is_normalized(): void
     {
         $code = $this->requestCode(' Mario@Example.IT ');
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code, 'accetto_termini' => true])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code, 'accetto_termini' => true])
             ->assertOk()->assertJson(['nuovo_account' => true]);
 
         $code = $this->requestCode('mario@example.it');
-        $this->postJson('/v1/auth/verify', ['email' => ' MARIO@example.it ', 'codice' => $code])
+        $this->postJson('/v1/auth/verify', ['email' => ' MARIO@example.it ', 'richiesta' => $this->richiesta, 'codice' => $code])
             ->assertOk()->assertJson(['nuovo_account' => false]);
 
         $this->assertSame(1, User::count());
@@ -92,11 +96,11 @@ class AuthCodeTest extends TestCase
     {
         $code = $this->requestCode();
 
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code])
             ->assertStatus(422)->assertExactJson(['error' => 'termini_richiesti']);
         $this->assertSame(0, User::count());
 
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code, 'accetto_termini' => true])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code, 'accetto_termini' => true])
             ->assertOk()
             ->assertJsonStructure(['token', 'nuovo_account'])
             ->assertJson(['nuovo_account' => true]);
@@ -115,18 +119,18 @@ class AuthCodeTest extends TestCase
         $wrong = $code === '000000' ? '111111' : '000000';
 
         for ($i = 0; $i < 5; $i++) {
-            $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $wrong, 'accetto_termini' => true])
+            $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $wrong, 'accetto_termini' => true])
                 ->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
         }
 
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code, 'accetto_termini' => true])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code, 'accetto_termini' => true])
             ->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
         $this->assertSame(0, User::count());
     }
 
     public function test_verify_without_active_code_is_invalid(): void
     {
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => '123456', 'accetto_termini' => true])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => '123456', 'accetto_termini' => true])
             ->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
     }
 
@@ -136,7 +140,7 @@ class AuthCodeTest extends TestCase
 
         $this->travel(11)->minutes();
 
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code, 'accetto_termini' => true])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code, 'accetto_termini' => true])
             ->assertStatus(422)->assertExactJson(['error' => 'codice_non_valido']);
     }
 
@@ -179,7 +183,7 @@ class AuthCodeTest extends TestCase
         });
 
         $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])
-            ->assertStatus(202)->assertExactJson(['stato' => 'inviato']);
+            ->assertStatus(202)->assertJson(['stato' => 'inviato'])->assertJsonStructure(['stato', 'richiesta']);
     }
 
     public function test_correct_code_works_on_fifth_attempt_and_terms_retry_keeps_attempts(): void
@@ -187,11 +191,11 @@ class AuthCodeTest extends TestCase
         $code = $this->requestCode();
         $wrong = $code === '000000' ? '111111' : '000000';
         for ($i = 0; $i < 4; $i++) {
-            $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $wrong])->assertStatus(422);
+            $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $wrong])->assertStatus(422);
         }
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code])
             ->assertStatus(422)->assertExactJson(['error' => 'termini_richiesti']);
-        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'codice' => $code, 'accetto_termini' => true])
+        $this->postJson('/v1/auth/verify', ['email' => 'mario@example.it', 'richiesta' => $this->richiesta, 'codice' => $code, 'accetto_termini' => true])
             ->assertOk();
     }
 

@@ -24,7 +24,7 @@ class SendAccountDeletionCodeTest extends TestCase
         Mail::fake();
         User::factory()->create(['email' => 'mario@example.it']);
 
-        (new SendAccountDeletionCode('mario@example.it'))->handle(app(LoginCodeService::class));
+        (new SendAccountDeletionCode('mario@example.it', str_repeat('a', 32)))->handle(app(LoginCodeService::class));
 
         // Mail propria della cancellazione (S-06/S-07), non quella del codice di accesso.
         Mail::assertSent(AccountDeletionCodeMail::class, 1);
@@ -38,7 +38,7 @@ class SendAccountDeletionCodeTest extends TestCase
     {
         Mail::fake();
 
-        (new SendAccountDeletionCode('nessuno@example.it'))->handle(app(LoginCodeService::class));
+        (new SendAccountDeletionCode('nessuno@example.it', str_repeat('a', 32)))->handle(app(LoginCodeService::class));
 
         Mail::assertNothingSent();
         $this->assertDatabaseCount('login_codes', 0);
@@ -46,7 +46,7 @@ class SendAccountDeletionCodeTest extends TestCase
 
     public function test_job_is_queued_encrypted_with_retries(): void
     {
-        $job = new SendAccountDeletionCode('mario@example.it');
+        $job = new SendAccountDeletionCode('mario@example.it', str_repeat('a', 32));
 
         $this->assertInstanceOf(ShouldQueue::class, $job);
         $this->assertInstanceOf(ShouldBeEncrypted::class, $job);

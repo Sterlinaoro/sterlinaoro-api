@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Auth\LoginCodeService;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -16,18 +17,28 @@ class AuthController extends Controller
     {
         $email = $this->validatedEmail($request);
 
-        $this->codes->issue($email);
+        // Tetto di errori raggiunto: stessa risposta 429 del middleware throttle.
+        if ($this->codes->isLocked($email)) {
+            throw new ThrottleRequestsException('Too Many Attempts.');
+        }
 
-        return response()->json(['stato' => 'inviato'], 202);
+        $richiesta = $this->codes->issue($email);
+
+        return response()->json(['stato' => 'inviato', 'richiesta' => $richiesta], 202);
     }
 
     public function verify(Request $request): JsonResponse
     {
         $email = $this->validatedEmail($request);
         $request->validate(['codice' => ['required', 'string', 'max:20']]);
+        // Richiesta mancante, non stringa o troppo lunga: stessa risposta di un codice sbagliato.
+        $richiesta = $request->input('richiesta');
+        if (! is_string($richiesta) || strlen($richiesta) > 64) {
+            return response()->json(['error' => 'codice_non_valido'], 422);
+        }
 
         // Controllo senza consumare: se manca il consenso ai termini il codice resta valido.
-        if (! $this->codes->verify($email, (string) $request->input('codice'), consume: false)) {
+        if (! $this->codes->verify($email, $richiesta, (string) $request->input('codice'), consume: false)) {
             return response()->json(['error' => 'codice_non_valido'], 422);
         }
 

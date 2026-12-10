@@ -8,4 +8,4 @@ Route::get('/cancella-account', [AccountDeletionPageController::class, 'show'])-
 Route::post('/cancella-account/codice', [AccountDeletionPageController::class, 'sendCode'])
     ->middleware('throttle:auth-code')->name('account-deletion.code');
 Route::post('/cancella-account/conferma', [AccountDeletionPageController::class, 'confirm'])
-    ->middleware('throttle:auth-code')->name('account-deletion.confirm');
+    ->middleware('throttle:auth-verify')->name('account-deletion.confirm');

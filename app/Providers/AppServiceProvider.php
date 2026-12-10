@@ -32,15 +32,18 @@ class AppServiceProvider extends ServiceProvider
         // Richiesta del codice di accesso: 5 all'ora per email e 20 all'ora per IP.
         RateLimiter::for('auth-code', fn (Request $request) => [
             Limit::perHour(5)->by(ChiaveLimiter::per('email', LoginCodeService::normalize($request->input('email')))),
-            Limit::perHour(20)->by(ChiaveLimiter::per('ip', (string) $request->ip())),
+            Limit::perHour(20)->by(ChiaveLimiter::perIp($request->ip())),
         ]);
 
+        // Verifica del codice (API e pagina di cancellazione): 30 all'ora per IP (IPv6 per /64).
+        RateLimiter::for('auth-verify', fn (Request $request) => Limit::perHour(30)->by(ChiaveLimiter::perIp($request->ip())));
+
         // Creazione di installazioni anonime: 10 all'ora per IP.
-        RateLimiter::for('installations', fn (Request $request) => Limit::perHour(10)->by(ChiaveLimiter::per('ip', (string) $request->ip())));
+        RateLimiter::for('installations', fn (Request $request) => Limit::perHour(10)->by(ChiaveLimiter::perIp($request->ip())));
 
         // Rotte dell'installazione (soglie, codice push, cancellazione): 60 al minuto per IP. Solo per IP: una chiave
         // per installazione o per utente legherebbe le richieste a un'identità.
-        RateLimiter::for('installation-api', fn (Request $request) => Limit::perMinute(60)->by(ChiaveLimiter::per('ip', (string) $request->ip())));
+        RateLimiter::for('installation-api', fn (Request $request) => Limit::perMinute(60)->by(ChiaveLimiter::perIp($request->ip())));
 
         // Richieste di quotazione: 5 all'ora per utente.
         RateLimiter::for('quotes', fn (Request $request) => Limit::perHour(5)->by(ChiaveLimiter::per('user', (string) $request->user()?->id)));

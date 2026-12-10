@@ -4,6 +4,7 @@ namespace App\Auth;
 
 use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
+use App\Support\ChiaveLimiter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -19,6 +20,11 @@ class LoginCodeService
 
     public const MAX_ATTEMPTS = 5;
 
+    /** Tetto cumulativo di codici sbagliati per email: raggiunto, niente nuovi codici fino alla fine della finestra. */
+    public const MAX_FAILURES = 20;
+
+    public const FAILURE_WINDOW_SECONDS = 86400;
+
     /** Accesso dei revisori degli store: chiave e finestra del limite di errori (globale, non per IP). */
     private const REVIEW_LIMIT_KEY = 'review-login';
 
@@ -30,6 +36,29 @@ class LoginCodeService
     public static function normalize(mixed $email): string
     {
         return mb_strtolower(trim(is_string($email) ? $email : ''));
+    }
+
+    /** Identificativo casuale della richiesta di codice: il codice vale solo per chi lo presenta. */
+    public static function nuovaRichiesta(): string
+    {
+        return bin2hex(random_bytes(16));
+    }
+
+    /** Tetto cumulativo di errori raggiunto per questa email. */
+    public function isLocked(string $email): bool
+    {
+        return RateLimiter::attempts($this->failureKey(self::normalize($email))) >= self::MAX_FAILURES;
+    }
+
+    private function failureKey(string $normalizedEmail): string
+    {
+        return ChiaveLimiter::per('verify-fail', $normalizedEmail);
+    }
+
+    /** Evento di sicurezza: solo un HMAC troncato dell'email, mai email, codice o richiesta in chiaro. */
+    private function logWarning(string $message, string $normalizedEmail, array $context = []): void
+    {
+        Log::warning($message, $context + ['email_hmac' => substr(ChiaveLimiter::per('log-email', $normalizedEmail), 0, 16)]);
     }
 
     /**
@@ -76,24 +105,27 @@ class LoginCodeService
     }
 
     /**
-     * Crea un nuovo codice (cancellando i precedenti) e lo invia per email. Con $forDeletion l'email e' quella della
+     * Crea un nuovo codice (cancellando i precedenti), legato a una richiesta, e lo invia per email. Restituisce la
+     * richiesta in chiaro (data o generata): chi verifica deve presentarla. Con $forDeletion l'email e' quella della
      * pagina di cancellazione dell'account (stesso codice e stessa durata, oggetto e testo propri).
+     * Revisori ed email bloccate dal tetto: nessuna riga e nessuna email, ma si restituisce comunque una richiesta.
      */
-    public function issue(string $email, bool $forDeletion = false): void
+    public function issue(string $email, bool $forDeletion = false, ?string $richiesta = null): string
     {
         $email = self::normalize($email);
+        $richiesta ??= self::nuovaRichiesta();
 
-        // Revisori: nessun codice, nessuna email, nessuna riga in login_codes.
-        if ($this->isReviewEmail($email)) {
-            return;
+        if ($this->isReviewEmail($email) || $this->isLocked($email)) {
+            return $richiesta;
         }
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
-        DB::transaction(function () use ($email, $code) {
+        DB::transaction(function () use ($email, $code, $richiesta) {
             DB::table('login_codes')->where('email', $email)->delete();
             DB::table('login_codes')->insert([
                 'email' => $email,
                 'code_hash' => $this->hash($code),
+                'richiesta_hash' => $this->hash($richiesta),
                 'expires_at' => now()->addMinutes(self::TTL_MINUTES),
                 'attempts' => 0,
                 'created_at' => now(),
@@ -106,13 +138,17 @@ class LoginCodeService
             // Non rivelare nulla al chiamante. Log fisso + classe: il messaggio puo contenere l'indirizzo.
             Log::error('Invio del codice di accesso non riuscito', ['exception' => get_class($e)]);
         }
+
+        return $richiesta;
     }
 
     /**
-     * Controlla il codice. Un codice sbagliato incrementa i tentativi; dopo 5 errori il codice e' bloccato.
+     * Controlla il codice presentato con la sua richiesta. Una richiesta sconosciuta non tocca alcun contatore (chi non
+     * conosce la richiesta non puo bruciare il codice altrui). Un codice sbagliato incrementa i tentativi della riga
+     * (dopo 5 errori il codice e' bloccato) e il tetto cumulativo dell'email; uno giusto azzera il tetto.
      * Con $consume = true un codice corretto viene cancellato.
      */
-    public function verify(string $email, #[\SensitiveParameter] string $code, bool $consume = true): bool
+    public function verify(string $email, string $richiesta, #[\SensitiveParameter] string $code, bool $consume = true): bool
     {
         $email = self::normalize($email);
 
@@ -120,14 +156,23 @@ class LoginCodeService
             return $this->verifyReviewCode($code);
         }
 
-        $row = DB::table('login_codes')
+        if ($this->isLocked($email)) {
+            $this->logWarning('Verifica del codice non riuscita', $email, ['motivo' => 'bloccato']);
+
+            return false;
+        }
+
+        $row = $richiesta === '' ? null : DB::table('login_codes')
             ->where('email', $email)
+            ->where('richiesta_hash', $this->hash($richiesta))
             ->where('expires_at', '>', now())
             ->where('attempts', '<', self::MAX_ATTEMPTS)
             ->orderByDesc('id')
             ->first();
 
         if (! $row) {
+            $this->logWarning('Verifica del codice non riuscita', $email, ['motivo' => 'richiesta']);
+
             return false;
         }
 
@@ -139,8 +184,17 @@ class LoginCodeService
             ->increment('attempts');
 
         if ($claimed === 0 || ! hash_equals($row->code_hash, $this->hash($code))) {
+            $this->logWarning('Verifica del codice non riuscita', $email, ['motivo' => 'codice']);
+
+            // La finestra parte dal primo errore (RateLimiter::hit non la rinnova).
+            if (RateLimiter::hit($this->failureKey($email), self::FAILURE_WINDOW_SECONDS) === self::MAX_FAILURES) {
+                $this->logWarning('Tetto di errori del codice raggiunto', $email);
+            }
+
             return false;
         }
+
+        RateLimiter::clear($this->failureKey($email));
 
         if ($consume) {
             $this->consume($email);

@@ -30,7 +30,7 @@ class ReviewAccessTest extends TestCase
 
     private function verify(string $email, string $code)
     {
-        return $this->postJson('/v1/auth/verify', ['email' => $email, 'codice' => $code, 'accetto_termini' => true]);
+        return $this->postJson('/v1/auth/verify', ['email' => $email, 'richiesta' => str_repeat('a', 32), 'codice' => $code, 'accetto_termini' => true]);
     }
 
     public function test_review_code_logs_in_only_the_review_email(): void
@@ -77,9 +77,12 @@ class ReviewAccessTest extends TestCase
 
         $review = $this->postJson('/v1/auth/code', ['email' => self::EMAIL]);
 
-        $review->assertStatus(202)->assertExactJson(['stato' => 'inviato']);
+        // Stessa risposta (la richiesta e' casuale, quindi cambia solo quella): non rivela l'email dei revisori.
+        $review->assertStatus(202)->assertJson(['stato' => 'inviato'])->assertJsonStructure(['stato', 'richiesta']);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $review->json('richiesta'));
         $this->assertSame($normal->getStatusCode(), $review->getStatusCode());
-        $this->assertSame($normal->getContent(), $review->getContent());
+        $this->assertSame(array_keys($normal->json()), array_keys($review->json()));
+        $this->assertSame($normal->json('stato'), $review->json('stato'));
         Mail::assertNothingSent();
         $this->assertSame(0, DB::table('login_codes')->count());
     }
@@ -90,7 +93,7 @@ class ReviewAccessTest extends TestCase
         Mail::fake();
         User::create(['email' => self::EMAIL, 'terms_accepted_at' => now()]);
 
-        SendAccountDeletionCode::dispatchSync(self::EMAIL);
+        SendAccountDeletionCode::dispatchSync(self::EMAIL, str_repeat('a', 32));
 
         Mail::assertNothingSent();
         $this->assertSame(0, DB::table('login_codes')->count());

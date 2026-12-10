@@ -13,7 +13,7 @@ Route::prefix('v1')->group(function () {
     Route::get('/health', HealthController::class);
 
     Route::post('/auth/code', [AuthController::class, 'code'])->middleware('throttle:auth-code');
-    Route::post('/auth/verify', [AuthController::class, 'verify']);
+    Route::post('/auth/verify', [AuthController::class, 'verify'])->middleware('throttle:auth-verify');
 
     Route::post('/installations', [InstallationController::class, 'store'])
         ->middleware('throttle:installations')->name('installations.store');
