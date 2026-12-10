@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Auth\LoginCodeService;
 use App\Jobs\SendAccountDeletionCode;
 use App\Mail\AccountDeletionCodeMail;
-use App\Mail\LoginCodeMail;
 use App\Models\User;
 use App\Support\ChiaveLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -208,8 +207,10 @@ class AccountDeletionPageTest extends TestCase
         $this->post('/cancella-account/codice', ['email' => 'mario@example.it'])
             ->assertStatus(429)
             ->assertSee('lang="it"', false)
-            ->assertSee('Troppi tentativi')
-            ->assertSee('Hai fatto troppi tentativi in poco tempo. Per sicurezza, riprova più tardi, tra circa un\'ora.', false)
+            ->assertSee('<title>Troppi tentativi – SterlinaOro</title>', false)
+            ->assertSee('<h1>Troppi tentativi</h1>', false)
+            ->assertSee('Hai fatto troppi tentativi. Per sicurezza, riprova più tardi.', false)
+            ->assertDontSee('tra circa un', false)
             ->assertSee('Torna alla pagina di cancellazione')
             ->assertSee(route('account-deletion.show'), false)
             ->assertDontSee('Too Many Requests');

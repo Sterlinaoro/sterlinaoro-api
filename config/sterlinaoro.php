@@ -19,5 +19,11 @@ return [
     // Accesso dei revisori degli store: spento se uno dei due valori e' vuoto. L'hash e' password_hash(codice, PASSWORD_BCRYPT).
     'review_email' => env('STO_REVIEW_EMAIL'),
     'review_code_hash' => env('STO_REVIEW_CODE_HASH'),
+    // Accesso scaduto dopo questi giorni senza uso del token (S1). Il default vale se la variabile e' vuota o non numerica.
+    'token_idle_days' => (int) (env('STO_TOKEN_IDLE_DAYS') ?: 180),
+    // Tetto orario complessivo di email con codice (accesso e cancellazione, esclusa l'email dei revisori), R41.
+    'code_mail_hourly_cap' => (int) (env('STO_CODE_MAIL_HOURLY_CAP') ?: 100),
+    // Allarme: codici sbagliati in un'ora (accesso e cancellazione) oltre i quali si registra un solo errore all'ora.
+    'verify_fail_alert' => (int) (env('STO_VERIFY_FAIL_ALERT') ?: 200),
     'lead_source' => env('STO_LEAD_SOURCE') ?: 'App',
 ];

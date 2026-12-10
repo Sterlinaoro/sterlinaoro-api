@@ -15,7 +15,7 @@
 <body>
 <main>
     <h1>Troppi tentativi</h1>
-    <p>Hai fatto troppi tentativi in poco tempo. Per sicurezza, riprova più tardi, tra circa un'ora.</p>
+    <p>Hai fatto troppi tentativi. Per sicurezza, riprova più tardi.</p>
     <p><a href="{{ route('account-deletion.show') }}">Torna alla pagina di cancellazione</a></p>
 </main>
 </body>

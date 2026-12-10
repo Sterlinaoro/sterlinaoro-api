@@ -2,11 +2,12 @@
 
 namespace App\Auth;
 
+use App\Jobs\SendLoginCode;
 use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Support\ChiaveLimiter;
+use App\Support\ContatoreOrario;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
@@ -30,12 +31,7 @@ class LoginCodeService
 
     public const SCOPO_CANCELLAZIONE = 'cancellazione';
 
-    /** Accesso dei revisori degli store: chiave e finestra del limite di errori (globale, non per IP). */
-    private const REVIEW_LIMIT_KEY = 'review-login';
-
-    private const REVIEW_MAX_FAILURES = 5;
-
-    private const REVIEW_DECAY_SECONDS = 900;
+    public function __construct(private ReviewAccess $review) {}
 
     /** Unico punto di normalizzazione dell'email (trim + minuscolo). */
     public static function normalize(mixed $email): string
@@ -67,55 +63,15 @@ class LoginCodeService
     }
 
     /**
-     * Accesso dei revisori Apple/Google: attivo solo se sono impostati sia l'email sia l'hash bcrypt del codice fisso.
-     * Se uno dei due e' vuoto l'email di revisione e' un'email qualsiasi.
-     */
-    private function isReviewEmail(string $normalizedEmail): bool
-    {
-        $reviewEmail = self::normalize(config('sterlinaoro.review_email'));
-        $hash = config('sterlinaoro.review_code_hash');
-
-        return $reviewEmail !== '' && is_string($hash) && $hash !== '' && hash_equals($reviewEmail, $normalizedEmail);
-    }
-
-    /**
-     * Codice fisso dei revisori: confronto bcrypt con limite agli errori. Non registra mai codice, hash o email.
-     * Il tentativo si conta PRIMA del controllo (increment atomico): con richieste parallele nessuna ottiene una
-     * prova in piu oltre il tetto. Anche i tentativi fatti a limite raggiunto contano; i successi si rimborsano.
-     */
-    private function verifyReviewCode(#[\SensitiveParameter] string $code): bool
-    {
-        $hash = (string) config('sterlinaoro.review_code_hash');
-
-        // Hash non bcrypt (incollato male, argon, codice in chiaro): si rifiuta tutto, senza eccezioni con il codice nella traccia.
-        if ((password_get_info($hash)['algoName'] ?? '') !== 'bcrypt') {
-            Log::warning('Accesso dei revisori: STO_REVIEW_CODE_HASH non è un hash bcrypt valido');
-
-            return false;
-        }
-
-        $tentativi = RateLimiter::increment(self::REVIEW_LIMIT_KEY, self::REVIEW_DECAY_SECONDS);
-
-        if ($tentativi > self::REVIEW_MAX_FAILURES) {
-            return false;
-        }
-
-        if (Hash::check($code, $hash)) {
-            RateLimiter::decrement(self::REVIEW_LIMIT_KEY, self::REVIEW_DECAY_SECONDS);
-
-            return true;
-        }
-
-        return false;
-    }
-
-    /**
      * Crea un nuovo codice (cancellando i precedenti), legato a una richiesta, e lo invia per email. Restituisce la
      * richiesta in chiaro (data o generata): chi verifica deve presentarla. Con $forDeletion l'email e' quella della
      * pagina di cancellazione dell'account (stesso codice e stessa durata, oggetto e testo propri).
      * Con $inviaEmail = false la riga si crea come sempre (codice casuale compreso) ma non parte alcuna email: la pagina
      * di cancellazione lo usa per le email senza account, cosi tetto e lavoro sul database non rivelano se l'account esiste.
-     * Revisori ed email bloccate dal tetto: nessuna riga e nessuna email, ma si restituisce comunque una richiesta.
+     * Email bloccate dal tetto: nessuna riga e nessuna email, ma si restituisce comunque una richiesta. Revisori: nessuna
+     * riga e nessuna email; per l'accesso si genera comunque il codice e si accoda lo stesso invio (che non manda nulla),
+     * cosi la risposta ha lo stesso percorso e gli stessi tempi di un'email normale.
+     * L'invio dell'accesso avviene dopo la risposta HTTP (SendLoginCode); quello della cancellazione e' gia nel job.
      */
     public function issue(string $email, bool $forDeletion = false, ?string $richiesta = null, bool $inviaEmail = true): string
     {
@@ -123,10 +79,18 @@ class LoginCodeService
         $richiesta ??= self::nuovaRichiesta();
         $scopo = $forDeletion ? self::SCOPO_CANCELLAZIONE : self::SCOPO_ACCESSO;
 
-        if ($this->isReviewEmail($email) || $this->isLocked($email, $scopo)) {
+        $revisore = $this->review->isReviewEmail($email);
+
+        if ($this->isLocked($email, $scopo) || ($revisore && $forDeletion)) {
             return $richiesta;
         }
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+        if ($revisore) {
+            SendLoginCode::dispatchAfterResponse($email, $code);
+
+            return $richiesta;
+        }
 
         DB::transaction(function () use ($email, $code, $richiesta, $scopo) {
             // Si sostituiscono solo i codici del proprio scopo: la pagina non cancella un codice di accesso in corso.
@@ -146,14 +110,43 @@ class LoginCodeService
             return $richiesta;
         }
 
+        if ($forDeletion) {
+            $this->deliver($email, $code, forDeletion: true);
+        } else {
+            SendLoginCode::dispatchAfterResponse($email, $code);
+        }
+
+        return $richiesta;
+    }
+
+    /**
+     * Punto in cui il codice viene davvero spedito. Nessuna email per i revisori; oltre il tetto orario complessivo
+     * (accesso e cancellazione insieme, R41) nessuna email e un solo avviso con i conteggi, mai email o codici.
+     */
+    public function deliver(string $email, #[\SensitiveParameter] string $code, bool $forDeletion): void
+    {
+        $email = self::normalize($email);
+
+        if ($this->review->isReviewEmail($email)) {
+            return;
+        }
+
+        $tetto = (int) config('sterlinaoro.code_mail_hourly_cap');
+
+        if (ContatoreOrario::incrementa('code-mail') > $tetto) {
+            if (ContatoreOrario::primaVoltaInquestOra('code-mail')) {
+                Log::warning('Tetto orario dei codici raggiunto', ['tetto' => $tetto]);
+            }
+
+            return;
+        }
+
         try {
             Mail::to($email)->send($forDeletion ? new AccountDeletionCodeMail($code) : new LoginCodeMail($code));
         } catch (\Throwable $e) {
             // Non rivelare nulla al chiamante. Log fisso + classe: il messaggio puo contenere l'indirizzo.
             Log::error('Invio del codice di accesso non riuscito', ['exception' => get_class($e)]);
         }
-
-        return $richiesta;
     }
 
     /**
@@ -166,9 +159,15 @@ class LoginCodeService
     {
         $email = self::normalize($email);
 
-        if ($this->isReviewEmail($email)) {
-            return $this->verifyReviewCode($code);
+        if ($this->review->isReviewEmail($email)) {
+            $giusto = $this->review->verify($code);
+            $giusto || $this->contaCodiceSbagliato();
+
+            return $giusto;
         }
+
+        // Un controllo bcrypt anche per le email normali: i tempi non rivelano l'email dei revisori.
+        $this->review->controlloFinto($code);
 
         if ($this->isLocked($email, $scopo)) {
             $this->logWarning('Verifica del codice non riuscita', $email, $scopo, ['motivo' => 'bloccato']);
@@ -208,6 +207,8 @@ class LoginCodeService
         if (! hash_equals($row->code_hash, $this->hash($code))) {
             $this->logWarning('Verifica del codice non riuscita', $email, $scopo, ['motivo' => 'codice']);
 
+            $this->contaCodiceSbagliato();
+
             // La finestra parte dal primo errore (RateLimiter::hit non la rinnova).
             if (RateLimiter::hit($this->failureKey($email, $scopo), self::FAILURE_WINDOW_SECONDS) === self::MAX_FAILURES) {
                 $this->logWarning('Tetto di errori del codice raggiunto', $email, $scopo);
@@ -232,11 +233,24 @@ class LoginCodeService
     {
         $email = self::normalize($email);
 
-        if ($this->isReviewEmail($email)) {
+        if ($this->review->isReviewEmail($email)) {
             return;
         }
 
         DB::table('login_codes')->where('email', $email)->where('scopo', $scopo)->delete();
+    }
+
+    /**
+     * Allarme (S19): codici sbagliati di tutti, accesso e cancellazione, in un'ora. Oltre la soglia un solo errore
+     * all'ora, con il conteggio: un attacco distribuito su molte email e reti non fa scattare nessun altro limite.
+     */
+    private function contaCodiceSbagliato(): void
+    {
+        $conteggio = ContatoreOrario::incrementa('verify-fail');
+
+        if ($conteggio > (int) config('sterlinaoro.verify_fail_alert') && ContatoreOrario::primaVoltaInquestOra('verify-fail')) {
+            Log::error('Picco di codici sbagliati', ['conteggio' => $conteggio]);
+        }
     }
 
     private function hash(string $code): string

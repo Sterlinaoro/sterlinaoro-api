@@ -12,6 +12,7 @@ Schedule::command('login-codes:prune')->everyFifteenMinutes()->withoutOverlappin
 // Righe scadute di limiter, lock e sessioni (contengono impronte di email e IP): lo store database non le toglie da solo.
 Schedule::command('expired-records:prune')->hourly()->withoutOverlapping(10);
 Schedule::command('installations:prune')->dailyAt('03:00')->withoutOverlapping(10);
+Schedule::command('tokens:prune')->dailyAt('03:20')->withoutOverlapping(10);
 Schedule::command('prices:prune')->dailyAt('03:10')->withoutOverlapping(10);
 
 // Nessun worker permanente sull'hosting: la coda (codici della pagina di cancellazione) la svuota lo scheduler.

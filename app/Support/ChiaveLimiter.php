@@ -32,6 +32,21 @@ class ChiaveLimiter
         return self::per('ip', self::rete($ip));
     }
 
+    /**
+     * Secondo livello per le reti IPv6 grandi: chiave sulla /48 (un'organizzazione ha di norma una /48 con 65536 /64).
+     * IPv4, IPv6 mappati su IPv4 e indirizzi non validi non hanno un secondo livello: null.
+     */
+    public static function perIp48(?string $ip): ?string
+    {
+        $binario = $ip === null ? false : @inet_pton($ip);
+
+        if ($binario === false || strlen($binario) !== 16 || str_starts_with($binario, str_repeat("\0", 10)."\xff\xff")) {
+            return null;
+        }
+
+        return self::per('ip48', inet_ntop(substr($binario, 0, 6).str_repeat("\0", 10)).'/48');
+    }
+
     private static function rete(?string $ip): string
     {
         $binario = $ip === null ? false : @inet_pton($ip);

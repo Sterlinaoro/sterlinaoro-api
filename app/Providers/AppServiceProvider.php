@@ -3,11 +3,13 @@
 namespace App\Providers;
 
 use App\Auth\LoginCodeService;
+use App\Auth\TokenIdle;
 use App\Support\ChiaveLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Sanctum\Sanctum;
 use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
@@ -29,14 +31,24 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->ensureRealMailerInProduction();
 
-        // Richiesta del codice di accesso: 5 all'ora per email e 20 all'ora per IP.
-        RateLimiter::for('auth-code', fn (Request $request) => [
+        // S1: il token vale solo se usato (o creato) negli ultimi STO_TOKEN_IDLE_DAYS giorni. Sanctum aggiorna
+        // last_used_at a ogni uso (config 'sanctum.last_used_at' non impostata = attivo), dopo questo controllo.
+        Sanctum::authenticateAccessTokensUsing(fn ($token, bool $valido) => $valido && TokenIdle::isActive($token));
+
+        // Richiesta del codice di accesso: 5 all'ora per email e 20 all'ora per IP (IPv6 per /64); per IPv6 anche
+        // 80 all'ora sulla /48 (4 volte la /64). IPv4: nessun livello in piu.
+        RateLimiter::for('auth-code', fn (Request $request) => array_filter([
             Limit::perHour(5)->by(ChiaveLimiter::per('email', LoginCodeService::normalize($request->input('email')))),
             Limit::perHour(20)->by(ChiaveLimiter::perIp($request->ip())),
-        ]);
+            ($rete = ChiaveLimiter::perIp48($request->ip())) ? Limit::perHour(80)->by($rete) : null,
+        ]));
 
-        // Verifica del codice (API e pagina di cancellazione): 30 all'ora per IP (IPv6 per /64).
-        RateLimiter::for('auth-verify', fn (Request $request) => Limit::perHour(30)->by(ChiaveLimiter::perIp($request->ip())));
+        // Verifica del codice (API e pagina di cancellazione): 30 all'ora per IP (IPv6 per /64) e, per IPv6, 120 all'ora
+        // sulla /48.
+        RateLimiter::for('auth-verify', fn (Request $request) => array_filter([
+            Limit::perHour(30)->by(ChiaveLimiter::perIp($request->ip())),
+            ($rete = ChiaveLimiter::perIp48($request->ip())) ? Limit::perHour(120)->by($rete) : null,
+        ]));
 
         // Creazione di installazioni anonime: 10 all'ora per IP.
         RateLimiter::for('installations', fn (Request $request) => Limit::perHour(10)->by(ChiaveLimiter::perIp($request->ip())));

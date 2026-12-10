@@ -1,0 +1,152 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Auth\ReviewAccess;
+use App\Jobs\SendLoginCode;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Tests\TestCase;
+
+/** S2: accesso dei revisori indistinguibile nei tempi, limite atomico, avviso unico, pulizia a fine revisione. */
+class ReviewAccessHardeningTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const EMAIL = 'revisore@example.it';
+
+    private const CODE = '482915';
+
+    private string $hashVero;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->hashVero = password_hash(self::CODE, PASSWORD_BCRYPT);
+        config(['sterlinaoro.review_email' => self::EMAIL, 'sterlinaoro.review_code_hash' => $this->hashVero]);
+    }
+
+    private function verify(string $email, string $code)
+    {
+        return $this->postJson('/v1/auth/verify', ['email' => $email, 'richiesta' => str_repeat('a', 32), 'codice' => $code, 'accetto_termini' => true]);
+    }
+
+    /** Conta i Hash::check per hash controllato. @return array{vero: int, fisso: int, altri: int} */
+    private function contaHashCheck(): \ArrayObject
+    {
+        $conteggi = new \ArrayObject(['vero' => 0, 'fisso' => 0, 'altri' => 0]);
+        Hash::partialMock()->shouldReceive('check')->andReturnUsing(function ($valore, $hash) use ($conteggi) {
+            $conteggi[match ($hash) {
+                $this->hashVero => 'vero',
+                ReviewAccess::HASH_FISSO => 'fisso',
+                default => 'altri',
+            }]++;
+
+            return password_verify($valore, $hash);
+        });
+
+        return $conteggi;
+    }
+
+    public function test_never_more_than_five_checks_on_the_real_hash_per_window(): void
+    {
+        $conteggi = $this->contaHashCheck();
+
+        for ($i = 0; $i < 9; $i++) {
+            $this->verify(self::EMAIL, '00000'.$i)->assertStatus(422);
+        }
+
+        $this->assertSame(5, $conteggi['vero']);
+        // Ogni tentativo fa comunque un solo controllo bcrypt: oltre il limite contro l'hash fisso, cosi i tempi non cambiano.
+        $this->assertSame(4, $conteggi['fisso']);
+        $this->assertSame(0, $conteggi['altri']);
+
+        // Il codice giusto, a limite raggiunto, resta rifiutato senza toccare l'hash vero.
+        $this->verify(self::EMAIL, self::CODE)->assertStatus(422);
+        $this->assertSame(5, $conteggi['vero']);
+    }
+
+    public function test_normal_emails_also_check_against_the_fixed_hash(): void
+    {
+        $conteggi = $this->contaHashCheck();
+
+        $this->verify('mario@example.it', '123456')->assertStatus(422);
+
+        $this->assertSame(1, $conteggi['fisso']);
+        $this->assertSame(0, $conteggi['vero']);
+        $this->assertSame('bcrypt', password_get_info(ReviewAccess::HASH_FISSO)['algoName']);
+        $this->assertFalse(password_verify('123456', ReviewAccess::HASH_FISSO));
+    }
+
+    public function test_auth_code_queues_the_same_job_for_review_and_normal_emails(): void
+    {
+        Bus::fake([SendLoginCode::class]);
+
+        $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])->assertStatus(202);
+        $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
+
+        $this->assertCount(2, Bus::dispatchedAfterResponse(SendLoginCode::class));
+    }
+
+    public function test_the_job_sends_nothing_for_review_and_a_code_for_normal_emails(): void
+    {
+        Mail::fake();
+
+        $this->postJson('/v1/auth/code', ['email' => self::EMAIL])->assertStatus(202);
+        Mail::assertNothingSent();
+        $this->assertSame(0, DB::table('login_codes')->count());
+
+        $this->postJson('/v1/auth/code', ['email' => 'mario@example.it'])->assertStatus(202);
+        Mail::assertSentCount(1);
+    }
+
+    public function test_invalid_hash_warning_is_logged_once_per_window(): void
+    {
+        config(['sterlinaoro.review_code_hash' => '482915']);
+        $avvisi = 0;
+        Log::spy();
+        Log::shouldReceive('warning')->andReturnUsing(function ($message) use (&$avvisi) {
+            $avvisi += str_contains($message, 'non è un hash bcrypt valido') ? 1 : 0;
+        });
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->verify(self::EMAIL, self::CODE)->assertStatus(422);
+        }
+        $this->assertSame(1, $avvisi);
+
+        $this->travel(16)->minutes();
+        $this->verify(self::EMAIL, self::CODE)->assertStatus(422);
+        $this->assertSame(2, $avvisi);
+    }
+
+    public function test_cleanup_deletes_the_review_account_with_its_tokens(): void
+    {
+        $revisore = User::create(['email' => self::EMAIL, 'terms_accepted_at' => now()]);
+        $revisore->createToken('app');
+        $revisore->createToken('app');
+        $altro = User::create(['email' => 'mario@example.it', 'terms_accepted_at' => now()]);
+        $altro->createToken('app');
+
+        $this->artisan('review:cleanup')->expectsOutput('Account dei revisori cancellati: 1')->assertSuccessful();
+
+        $this->assertSame(['mario@example.it'], User::pluck('email')->all());
+        $this->assertSame(1, DB::table('personal_access_tokens')->count());
+
+        $this->artisan('review:cleanup')->expectsOutput('Account dei revisori cancellati: 0')->assertSuccessful();
+        $this->assertSame(1, User::count());
+    }
+
+    public function test_cleanup_with_no_review_email_configured_deletes_nothing(): void
+    {
+        config(['sterlinaoro.review_email' => '']);
+        User::create(['email' => 'mario@example.it', 'terms_accepted_at' => now()]);
+
+        $this->artisan('review:cleanup')->expectsOutput('Account dei revisori cancellati: 0')->assertSuccessful();
+        $this->assertSame(1, User::count());
+    }
+}

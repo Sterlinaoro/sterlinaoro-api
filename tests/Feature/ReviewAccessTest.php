@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Auth\ReviewAccess;
 use App\Jobs\SendAccountDeletionCode;
 use App\Models\User;
 use Dotenv\Dotenv;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -155,6 +157,8 @@ class ReviewAccessTest extends TestCase
     {
         foreach (['482915', '$2y$12$troncato', password_hash(self::CODE, PASSWORD_ARGON2I)] as $badHash) {
             config(['sterlinaoro.review_email' => self::EMAIL, 'sterlinaoro.review_code_hash' => $badHash]);
+            // L'avviso e' limitato a uno per finestra (S2): a ogni giro si riparte da una finestra nuova.
+            Cache::forget(ReviewAccess::HASH_WARNING_KEY);
             Mail::fake();
             $logged = [];
             Log::listen(function ($event) use (&$logged) {
