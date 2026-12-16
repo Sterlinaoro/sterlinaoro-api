@@ -2,6 +2,7 @@
 
 namespace App\Catalog;
 
+use App\Support\AntiCache;
 use App\Support\CacheNegativa;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -32,7 +33,7 @@ class WordPressCatalogClient
         $base = rtrim((string) config('sterlinaoro.wp_base_url'), '/');
 
         try {
-            $response = $this->http($key)->get($base.'/wp-json/sto-app/v1/catalogo');
+            $response = $this->http($key)->get($base.'/wp-json/sto-app/v1/catalogo', AntiCache::parametro());
         } catch (Throwable $e) {
             Log::warning('catalogo: richiesta a WordPress fallita', ['errore' => $e::class]);
             CacheNegativa::segna(self::NEGATIVE_KEY);

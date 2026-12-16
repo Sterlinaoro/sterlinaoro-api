@@ -40,18 +40,18 @@ class CatalogTest extends TestCase
 
     public function test_catalog_proxies_with_key_header(): void
     {
-        Http::fake([self::URL => Http::response($this->payload())]);
+        Http::fake([self::URL.'*' => Http::response($this->payload())]);
 
         $this->withToken($this->token())->getJson('/v1/catalog')
             ->assertOk()->assertExactJson($this->payload());
 
-        Http::assertSent(fn (Request $r) => $r->url() === self::URL
+        Http::assertSent(fn (Request $r) => explode('?', $r->url(), 2)[0] === self::URL
             && $r->header('X-STO-App-Key') === ['chiave-test']);
     }
 
     public function test_second_request_uses_cache(): void
     {
-        Http::fake([self::URL => Http::response($this->payload())]);
+        Http::fake([self::URL.'*' => Http::response($this->payload())]);
         $t = $this->token();
 
         $this->withToken($t)->getJson('/v1/catalog')->assertOk();
@@ -62,7 +62,7 @@ class CatalogTest extends TestCase
 
     public function test_serves_last_good_copy_when_wordpress_fails(): void
     {
-        Http::fakeSequence(self::URL)
+        Http::fakeSequence(self::URL.'*')
             ->push($this->payload('v1'))
             ->push('boom', 500);
         $t = $this->token();
@@ -82,7 +82,7 @@ class CatalogTest extends TestCase
         Cache::forever('catalogo.ultimo', $this->payload('v1'));
         $bad = $this->payload('v2');
         $bad['monete'][0]['fino_g'] = 0;
-        Http::fake([self::URL => Http::response($bad)]);
+        Http::fake([self::URL.'*' => Http::response($bad)]);
 
         $this->withToken($this->token())->getJson('/v1/catalog')
             ->assertOk()->assertExactJson($this->payload('v1'));
@@ -96,7 +96,7 @@ class CatalogTest extends TestCase
     {
         $bad = $this->payload();
         $bad['monete'][0]['fino_g'] = 0;
-        Http::fake([self::URL => Http::response($bad)]);
+        Http::fake([self::URL.'*' => Http::response($bad)]);
 
         $this->withToken($this->token())->getJson('/v1/catalog')
             ->assertStatus(503)->assertExactJson(['error' => 'catalogo_non_disponibile']);
@@ -105,7 +105,7 @@ class CatalogTest extends TestCase
 
     public function test_503_when_never_loaded(): void
     {
-        Http::fake([self::URL => Http::response(['error' => 'chiave_non_valida'], 401)]);
+        Http::fake([self::URL.'*' => Http::response(['error' => 'chiave_non_valida'], 401)]);
 
         $this->withToken($this->token())->getJson('/v1/catalog')
             ->assertStatus(503)->assertExactJson(['error' => 'catalogo_non_disponibile']);

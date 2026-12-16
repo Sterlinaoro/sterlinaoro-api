@@ -35,7 +35,7 @@ class PriceImportTest extends TestCase
 
     private function importAt(string $time): ?string
     {
-        Http::fake([self::URL => Http::response($this->ok($time))]);
+        Http::fake([self::URL.'*' => Http::response($this->ok($time))]);
         $this->artisan('prices:import')->assertSuccessful();
 
         return Price::first()?->recorded_at->utc()->format('Y-m-d H:i:s');
@@ -43,7 +43,7 @@ class PriceImportTest extends TestCase
 
     public function test_imports_new_price(): void
     {
-        Http::fake([self::URL => Http::response($this->ok())]);
+        Http::fake([self::URL.'*' => Http::response($this->ok())]);
 
         $this->artisan('prices:import')->assertSuccessful();
 
@@ -82,7 +82,7 @@ class PriceImportTest extends TestCase
     public function test_future_time_is_rejected_with_single_warning(): void
     {
         // 19:06 a Roma = 18:06 UTC, oltre i 5 minuti di tolleranza
-        Http::fake([self::URL => Http::response($this->ok('2026-11-28 19:06:00'))]);
+        Http::fake([self::URL.'*' => Http::response($this->ok('2026-11-28 19:06:00'))]);
         Log::spy();
 
         $this->artisan('prices:import')->assertSuccessful();
@@ -93,7 +93,7 @@ class PriceImportTest extends TestCase
 
     public function test_same_timestamp_not_duplicated(): void
     {
-        Http::fake([self::URL => Http::response($this->ok())]);
+        Http::fake([self::URL.'*' => Http::response($this->ok())]);
 
         $this->artisan('prices:import')->assertSuccessful();
         $this->artisan('prices:import')->assertSuccessful();
@@ -103,7 +103,7 @@ class PriceImportTest extends TestCase
 
     public function test_captcha_html_is_ignored(): void
     {
-        Http::fake([self::URL => Http::response('<html><body>sgcaptcha</body></html>', 200, ['Content-Type' => 'text/html'])]);
+        Http::fake([self::URL.'*' => Http::response('<html><body>sgcaptcha</body></html>', 200, ['Content-Type' => 'text/html'])]);
         Log::spy();
 
         $this->artisan('prices:import')->assertSuccessful();
@@ -116,7 +116,7 @@ class PriceImportTest extends TestCase
 
     public function test_missing_eur_is_ignored(): void
     {
-        Http::fake([self::URL => Http::response(['success' => true, 'results' => ['time' => '2026-11-28 14:41:07']])]);
+        Http::fake([self::URL.'*' => Http::response(['success' => true, 'results' => ['time' => '2026-11-28 14:41:07']])]);
 
         $this->artisan('prices:import')->assertSuccessful();
 
@@ -144,7 +144,7 @@ class PriceImportTest extends TestCase
     #[DataProvider('invalidPayloads')]
     public function test_invalid_payload_is_ignored_with_single_warning(array $payload): void
     {
-        Http::fake([self::URL => Http::response($payload)]);
+        Http::fake([self::URL.'*' => Http::response($payload)]);
         Log::spy();
 
         $this->artisan('prices:import')->assertSuccessful();
@@ -197,7 +197,7 @@ class PriceImportTest extends TestCase
         $calls = $this->fakeChecker();
         $logs = $this->captureWarnings();
         $this->previousPrice(1.11);
-        Http::fake([self::URL => Http::response($this->ok())]);
+        Http::fake([self::URL.'*' => Http::response($this->ok())]);
 
         $this->artisan('prices:import')->assertSuccessful();
 
@@ -210,7 +210,7 @@ class PriceImportTest extends TestCase
     {
         $calls = $this->fakeChecker();
         $this->previousPrice(0.89);
-        Http::fake([self::URL => Http::response($this->ok())]);
+        Http::fake([self::URL.'*' => Http::response($this->ok())]);
 
         $this->artisan('prices:import')->assertSuccessful();
 
@@ -223,7 +223,7 @@ class PriceImportTest extends TestCase
         $calls = $this->fakeChecker();
         $logs = $this->captureWarnings();
         $this->previousPrice(1.09);
-        Http::fake([self::URL => Http::response($this->ok())]);
+        Http::fake([self::URL.'*' => Http::response($this->ok())]);
 
         $this->artisan('prices:import')->assertSuccessful();
 
@@ -235,7 +235,7 @@ class PriceImportTest extends TestCase
     public function test_first_price_ever_runs_threshold_check(): void
     {
         $calls = $this->fakeChecker();
-        Http::fake([self::URL => Http::response($this->ok())]);
+        Http::fake([self::URL.'*' => Http::response($this->ok())]);
 
         $this->artisan('prices:import')->assertSuccessful();
 
