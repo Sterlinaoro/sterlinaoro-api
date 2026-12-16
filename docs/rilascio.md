@@ -36,6 +36,12 @@ Il rilascio in produzione richiede l'ok esplicito di Enzo.
 - Primo avvio, in quest'ordine: **prima** creare `.env`, poi `cd ~/www/<sito>/app && /usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`,
   `php84 artisan key:generate`, `php84 artisan migrate --force`.
 
+  **Attenzione all'editor del File Manager.** `key:generate` scrive `APP_KEY` nel `.env`. Se in quel momento il file è
+  aperto nell'editor di Site Tools e poi viene salvato, l'editor riscrive la versione vecchia e la chiave sparisce. Il
+  servizio continua a funzionare finché la configurazione resta in cache, poi al primo rilascio risponde 500 con
+  «APP_KEY vuota» nel log. È successo in produzione il 16/12. Quindi: chiudere l'editor prima di `key:generate` e,
+  per ogni modifica successiva, riaprire il file da capo. La copia in 1Password si fa dopo `key:generate`.
+
   **Guardia d'avvio.** `app/Providers/AppServiceProvider.php` controlla la configurazione a ogni avvio, quindi anche con
   artisan e con `package:discover` di composer. Con `APP_ENV=production` il servizio si blocca, con un messaggio che nomina
   la variabile (mai il valore), se: `MAIL_MAILER` non è `smtp`; `APP_DEBUG` è acceso; `STO_WP_BASE_URL` non è `https://`
