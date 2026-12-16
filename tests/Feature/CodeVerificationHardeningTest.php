@@ -8,9 +8,12 @@ use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
 use App\Support\ChiaveLimiter;
+use Illuminate\Cache\Events\WritingKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -167,6 +170,32 @@ class CodeVerificationHardeningTest extends TestCase
         $this->verifica($richiesta, $code)->assertOk();
 
         $this->assertSame(0, RateLimiter::attempts($this->chiaveTetto()));
+    }
+
+    /**
+     * Stesso difetto del contatore dei revisori (produzione, 16/12): RateLimiter::hit, quando un'altra richiesta ha
+     * appena creato il contatore e il proprio incremento restituisce 1, lo riscrive a 1 con put e cancella gli errori
+     * arrivati nel frattempo. La richiesta concorrente si simula nell'istante di quella riscrittura (evento WritingKey
+     * del contatore): un contatore che si limita a incrementare non riscrive mai e non perde nulla.
+     */
+    public function test_a_concurrent_failure_is_not_lost_at_the_start_of_the_window(): void
+    {
+        [$richiesta, $code] = $this->chiediCodice();
+        $chiave = $this->chiaveTetto();
+
+        // Un'altra richiesta ha appena creato il contatore (a 0) e non l'ha ancora incrementato.
+        Cache::add($chiave, 0, LoginCodeService::FAILURE_WINDOW_SECONDS);
+        $concorrenti = 0;
+        Event::listen(WritingKey::class, function (WritingKey $e) use ($chiave, &$concorrenti) {
+            if ($e->key === $chiave && $concorrenti === 0) {
+                $concorrenti++;
+                Cache::increment($chiave); // l'errore dell'altra richiesta
+            }
+        });
+
+        $this->verifica($richiesta, $this->sbagliato($code))->assertStatus(422);
+
+        $this->assertSame(1 + $concorrenti, RateLimiter::attempts($chiave));
     }
 
     public function test_failed_verify_logs_security_event(): void

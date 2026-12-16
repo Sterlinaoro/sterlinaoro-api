@@ -6,6 +6,7 @@ use App\Mail\AccountDeletionCodeMail;
 use App\Mail\LoginCodeMail;
 use App\Support\ChiaveLimiter;
 use App\Support\ContatoreOrario;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -53,6 +54,21 @@ class LoginCodeService
     private function failureKey(string $normalizedEmail, string $scopo): string
     {
         return ChiaveLimiter::per('verify-fail-'.$scopo, $normalizedEmail);
+    }
+
+    /**
+     * Un errore in piu' nel tetto per email. La finestra parte dal primo errore e non si rinnova (add non riscrive).
+     * Solo add + increment, atomico e mai riscritto: RateLimiter::hit (Laravel 13), all'inizio della finestra e con
+     * richieste parallele, riscrive il contatore a 1 con put e perde gli errori arrivati nel frattempo (16/12).
+     *
+     * @return int|false errori nella finestra; false se il contatore scade proprio tra add e increment (errore non contato)
+     */
+    private function contaErrore(string $normalizedEmail, string $scopo): int|false
+    {
+        $chiave = $this->failureKey($normalizedEmail, $scopo);
+        Cache::add($chiave, 0, self::FAILURE_WINDOW_SECONDS);
+
+        return Cache::increment($chiave);
     }
 
     /** Evento di sicurezza: solo un HMAC troncato dell'email, mai email, codice o richiesta in chiaro. */
@@ -192,8 +208,7 @@ class LoginCodeService
 
             $this->contaCodiceSbagliato();
 
-            // La finestra parte dal primo errore (RateLimiter::hit non la rinnova).
-            if (RateLimiter::hit($this->failureKey($email, $scopo), self::FAILURE_WINDOW_SECONDS) === self::MAX_FAILURES) {
+            if ($this->contaErrore($email, $scopo) === self::MAX_FAILURES) {
                 $this->logWarning('Tetto di errori del codice raggiunto', $email, $scopo);
             }
 
