@@ -96,8 +96,12 @@ Dopo ogni modifica al `.env`: `php84 artisan config:cache` (lo fa anche `deploy.
 In Site Tools > Devs > Cron Jobs, ogni minuto:
 
 ```
-* * * * * /usr/local/bin/php84 /home/customer/www/<sito>/app/artisan schedule:run
+* * * * * /usr/local/bin/php84 /home/customer/www/<sito>/app/artisan schedule:run > /dev/null
 ```
+
+Il `> /dev/null` finale serve: senza, il cron di SiteGround manda un'email a ogni esecuzione con l'elenco dei comandi
+eseguiti, cioè una al minuto (successo con la produzione il 16/12). Si scarta solo l'uscita normale: se `schedule:run`
+si blocca, l'errore esce su stderr e l'email arriva lo stesso. Gli errori dei singoli comandi finiscono nel log di Laravel.
 
 Se SiteGround non consente l'intervallo di 1 minuto, ogni 2 minuti (`*/2 * * * *`): `prices:import` è già pianificato ogni
 2 minuti.
