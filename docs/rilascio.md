@@ -36,6 +36,12 @@ Il rilascio in produzione richiede l'ok esplicito di Enzo.
 - Primo avvio, in quest'ordine: **prima** creare `.env`, poi `cd ~/www/<sito>/app && /usr/local/bin/php84 ~/bin/composer.phar install --no-dev --optimize-autoloader`,
   `php84 artisan key:generate`, `php84 artisan migrate --force`.
 
+  **Attenzione all'editor del File Manager.** `key:generate` scrive `APP_KEY` nel `.env`. Se in quel momento il file è
+  aperto nell'editor di Site Tools e poi viene salvato, l'editor riscrive la versione vecchia e la chiave sparisce. Il
+  servizio continua a funzionare finché la configurazione resta in cache, poi al primo rilascio risponde 500 con
+  «APP_KEY vuota» nel log. È successo in produzione il 16/12. Quindi: chiudere l'editor prima di `key:generate` e,
+  per ogni modifica successiva, riaprire il file da capo. La copia in 1Password si fa dopo `key:generate`.
+
   **Guardia d'avvio.** `app/Providers/AppServiceProvider.php` controlla la configurazione a ogni avvio, quindi anche con
   artisan e con `package:discover` di composer. Con `APP_ENV=production` il servizio si blocca, con un messaggio che nomina
   la variabile (mai il valore), se: `MAIL_MAILER` non è `smtp`; `APP_DEBUG` è acceso; `STO_WP_BASE_URL` non è `https://`
@@ -96,8 +102,12 @@ Dopo ogni modifica al `.env`: `php84 artisan config:cache` (lo fa anche `deploy.
 In Site Tools > Devs > Cron Jobs, ogni minuto:
 
 ```
-* * * * * /usr/local/bin/php84 /home/customer/www/<sito>/app/artisan schedule:run
+* * * * * /usr/local/bin/php84 /home/customer/www/<sito>/app/artisan schedule:run > /dev/null
 ```
+
+Il `> /dev/null` finale serve: senza, il cron di SiteGround manda un'email a ogni esecuzione con l'elenco dei comandi
+eseguiti, cioè una al minuto (successo con la produzione il 16/12). Si scarta solo l'uscita normale: se `schedule:run`
+si blocca, l'errore esce su stderr e l'email arriva lo stesso. Gli errori dei singoli comandi finiscono nel log di Laravel.
 
 Se SiteGround non consente l'intervallo di 1 minuto, ogni 2 minuti (`*/2 * * * *`): `prices:import` è già pianificato ogni
 2 minuti.

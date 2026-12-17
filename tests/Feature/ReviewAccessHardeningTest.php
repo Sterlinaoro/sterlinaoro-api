@@ -5,11 +5,15 @@ namespace Tests\Feature;
 use App\Auth\ReviewAccess;
 use App\Mail\LoginCodeMail;
 use App\Models\User;
+use Illuminate\Cache\Events\WritingKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -51,6 +55,30 @@ class ReviewAccessHardeningTest extends TestCase
         });
 
         return $conteggi;
+    }
+
+    /**
+     * Produzione, 16/12: 6 codici sbagliati in parallelo all'inizio della finestra lasciavano il contatore a 3, cioe' 6
+     * controlli sull'hash vero. RateLimiter::increment, quando un'altra richiesta ha appena creato il contatore e il
+     * proprio incremento restituisce 1, lo riscrive a 1 con put e cancella gli incrementi arrivati nel frattempo.
+     * La richiesta concorrente si simula nell'istante di quella riscrittura (evento WritingKey del contatore): un
+     * contatore che si limita a incrementare non riscrive mai e non perde nulla.
+     */
+    public function test_a_concurrent_attempt_is_not_lost_at_the_start_of_the_window(): void
+    {
+        // Un'altra richiesta ha appena creato il contatore (a 0) e non l'ha ancora incrementato.
+        Cache::add('review-login', 0, 900);
+        $concorrenti = 0;
+        Event::listen(WritingKey::class, function (WritingKey $e) use (&$concorrenti) {
+            if ($e->key === 'review-login' && $concorrenti === 0) {
+                $concorrenti++;
+                Cache::increment('review-login'); // l'incremento dell'altra richiesta
+            }
+        });
+
+        $this->assertFalse(app(ReviewAccess::class)->verify('000000'));
+
+        $this->assertSame(1 + $concorrenti, RateLimiter::attempts('review-login'));
     }
 
     public function test_never_more_than_five_checks_on_the_real_hash_per_window(): void

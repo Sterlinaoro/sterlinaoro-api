@@ -61,7 +61,7 @@ Enzo ha approvato la proposta: correggere quasi tutti i minori (M1–M17 di §6,
 | Minore | Stato | Task e commit |
 |---|---|---|
 | M1 Token che non scadono | **Chiuso**: scadenza dopo 180 giorni senza uso, pulizia giornaliera (`tokens:prune`). «Esci da tutti i dispositivi» rimandato | MS2: 06f2f09, 6b7d651 |
-| M2 Accesso dei revisori degli store | **Chiuso**: percorso normale con email vera, solo il codice fisso; tempi di risposta uguali | MS2 |
+| M2 Accesso dei revisori degli store | **Chiuso**: percorso normale con email vera, solo il codice fisso; tempi di risposta uguali. Dal 16/12 il contatore dei tentativi è atomico (`Cache::add` + `Cache::increment`): prima, con tentativi in parallelo all'inizio della finestra, il tetto di 5 poteva essere superato (controllo 20 in produzione) | MS2; 4126f3a |
 | M3 Codici non legati allo scopo | **Chiuso** con D3 | — |
 | M4 Log di sicurezza e rotazione | **Chiuso**: canale giornaliero (14 giorni), avvisi senza dati in chiaro, al massimo una riga al minuto per rete e 300 l'ora | MS4: 7f1db31..3c12528, 79c4a76 |
 | M5 `Cache-Control: no-store` | **Chiuso** | MS3: 87afaf6 |

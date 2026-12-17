@@ -5,7 +5,6 @@ namespace App\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Accesso dei revisori Apple/Google: attivo solo se sono impostati sia l'email sia l'hash bcrypt del codice fisso.
@@ -72,7 +71,7 @@ class ReviewAccess
 
     /**
      * Codice fisso dei revisori: confronto bcrypt con limite di 5 errori ogni 15 minuti.
-     * Il tentativo si conta PRIMA del controllo (increment atomico): con richieste parallele nessuna ottiene una
+     * Il tentativo si conta PRIMA del controllo (add + increment atomico, mai riscritto): con richieste parallele nessuna ottiene una
      * prova in piu oltre il tetto, quindi mai piu di 5 Hash::check sull'hash vero per finestra. Anche i tentativi fatti
      * a limite raggiunto contano (e fanno il controllo finto); i successi si rimborsano.
      */
@@ -91,16 +90,22 @@ class ReviewAccess
             return false;
         }
 
-        $tentativi = RateLimiter::increment(self::LIMIT_KEY, self::DECAY_SECONDS);
+        // Contatore atomico: add lo crea a 0, con la finestra di 15 minuti, solo se manca; increment lo incrementa sotto
+        // lock (DatabaseStore: SELECT ... FOR UPDATE) e non lo riscrive mai. Non RateLimiter::increment: se add fallisce
+        // perche' un'altra richiesta ha appena creato il contatore e increment restituisce 1, lo riscrive a 1 con put e
+        // cancella gli incrementi paralleli (Laravel 13; produzione 16/12: 6 tentativi paralleli, contatore a 3).
+        // increment false (contatore sparito tra add e increment): si rifiuta, come oltre il tetto.
+        Cache::add(self::LIMIT_KEY, 0, self::DECAY_SECONDS);
+        $tentativi = Cache::increment(self::LIMIT_KEY);
 
-        if ($tentativi > self::MAX_FAILURES) {
+        if ($tentativi === false || $tentativi > self::MAX_FAILURES) {
             $this->controlloFinto($code);
 
             return false;
         }
 
         if (Hash::check($code, $hash)) {
-            RateLimiter::decrement(self::LIMIT_KEY, self::DECAY_SECONDS);
+            Cache::decrement(self::LIMIT_KEY);
 
             return true;
         }

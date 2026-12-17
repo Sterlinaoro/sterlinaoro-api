@@ -2,6 +2,7 @@
 
 namespace App\Prices;
 
+use App\Support\AntiCache;
 use App\Support\CacheNegativa;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\PendingRequest;
@@ -67,7 +68,7 @@ class WordPressPriceClient
         $base = rtrim((string) config('sterlinaoro.wp_base_url'), '/');
 
         try {
-            $response = $this->http()->get($base.$path);
+            $response = $this->http()->get($base.$path, AntiCache::parametro());
             $json = $response->successful() ? $response->json() : null;
         } catch (Throwable $e) {
             Log::warning('prezzo non valido: richiesta a WordPress fallita', ['errore' => $e::class]);

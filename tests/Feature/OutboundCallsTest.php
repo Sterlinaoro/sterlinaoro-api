@@ -65,7 +65,7 @@ class OutboundCallsTest extends TestCase
     public function test_catalog_redirect_is_not_followed_and_uses_fallback(int $status): void
     {
         Cache::forever('catalogo.ultimo', $this->catalog());
-        Http::fake([self::CATALOG => $this->redirectTo($status), '*' => Http::response('x')]);
+        Http::fake([self::CATALOG.'*' => $this->redirectTo($status), '*' => Http::response('x')]);
 
         $this->withToken($this->token())->getJson('/v1/catalog')->assertOk()->assertExactJson($this->catalog());
 
@@ -124,7 +124,7 @@ class OutboundCallsTest extends TestCase
     public function test_catalog_failure_is_cached_for_60_seconds(): void
     {
         Cache::forever('catalogo.ultimo', $this->catalog());
-        Http::fake([self::CATALOG => Http::failedConnection('timeout')]);
+        Http::fake([self::CATALOG.'*' => Http::failedConnection('timeout')]);
         $t = $this->token();
 
         $this->withToken($t)->getJson('/v1/catalog')->assertOk()->assertExactJson($this->catalog());
@@ -141,7 +141,7 @@ class OutboundCallsTest extends TestCase
     public function test_catalog_5xx_is_cached_for_60_seconds(): void
     {
         Cache::forever('catalogo.ultimo', $this->catalog());
-        Http::fake([self::CATALOG => Http::response('down', 503)]);
+        Http::fake([self::CATALOG.'*' => Http::response('down', 503)]);
         $t = $this->token();
 
         $this->withToken($t)->getJson('/v1/catalog')->assertOk();
@@ -152,7 +152,7 @@ class OutboundCallsTest extends TestCase
 
     public function test_catalog_success_is_not_negative_cached(): void
     {
-        Http::fakeSequence(self::CATALOG)->push($this->catalog())->push('boom', 500);
+        Http::fakeSequence(self::CATALOG.'*')->push($this->catalog())->push('boom', 500);
         $t = $this->token();
 
         $this->withToken($t)->getJson('/v1/catalog')->assertOk();
